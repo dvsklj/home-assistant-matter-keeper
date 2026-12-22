@@ -1,62 +1,87 @@
 # Matter Keeper
 
-Pair a batch of Matter devices and recover them after an accidental factory reset. Save each original QR label once. When a device advertises for pairing, Matter Keeper can ask your existing Matter Server to bring it back.
+<!-- ha-marketplace:exclude-start -->
+[![Latest release][release-badge]][release-link] [![Requires Home Assistant 2026.12.3 or later][ha-badge]][ha-link] [![Tests][tests-badge]][tests-link] [![HACS and Hassfest validation][validation-badge]][validation-link] [![MIT license][license-badge]][license-link]
 
-For a ceiling full of identical bulbs, scan the labels in any order. **Blink & assign** identifies one new light at a time so you can tap its position and keep the names and light groups you planned.
+[release-badge]: https://img.shields.io/github/v/release/dvsklj/home-assistant-matter-keeper?logo=github&label=release&color=087360
+[release-link]: https://github.com/dvsklj/home-assistant-matter-keeper/releases/latest
+[ha-badge]: https://img.shields.io/badge/Home%20Assistant-2026.12.3%2B-0078A8?logo=homeassistant&logoColor=white
+[ha-link]: https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/hacs.json
+[tests-badge]: https://img.shields.io/github/actions/workflow/status/dvsklj/home-assistant-matter-keeper/tests.yml?branch=main&label=tests
+[tests-link]: https://github.com/dvsklj/home-assistant-matter-keeper/actions/workflows/tests.yml
+[validation-badge]: https://img.shields.io/github/actions/workflow/status/dvsklj/home-assistant-matter-keeper/validate.yml?branch=main&label=HACS%20%26%20Hassfest
+[validation-link]: https://github.com/dvsklj/home-assistant-matter-keeper/actions/workflows/validate.yml
+[license-badge]: https://img.shields.io/github/license/dvsklj/home-assistant-matter-keeper?label=license&color=64748B
+[license-link]: https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/LICENSE
+<!-- ha-marketplace:exclude-end -->
 
-![The Matter Keeper admin panel with two open positions, three saved lights and a recovery waiting for a matching signal](https://raw.githubusercontent.com/dvsklj/home-assistant-matter-keeper/main/docs/panel.png)
+**Save a Matter QR code once.** After a factory reset, Matter Keeper can automatically pair the device with Home Assistant again. If the hardware matches, it can restore the name, room and main light entity ID.
 
-## Before you start
+For identical bulbs, scan the labels in any order. **Blink & assign** flashes one bulb at a time so you can tap its position.
 
-- Home Assistant **2026.12.3 or later** with administrator access. The pinned test version is 2026.12.3.
-- One active [Matter integration](https://www.home-assistant.io/integrations/matter/) connected to Matter Server. Enable Bluetooth commissioning. Save the appropriate Wi-Fi credentials or Thread dataset there.
-- A connectable Bluetooth adapter or proxy visible to Home Assistant, and the original Matter QR label for each device.
-- A trusted HTTPS connection. Use a secure browser context for live camera scanning.
+<!-- ha-marketplace:exclude-start -->
+[![Open Matter Keeper in Home Assistant Marketplace](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=dvsklj&repository=home-assistant-matter-keeper&category=integration)
 
-**Saving a code authorizes automatic pairing.** Only scan labels for devices you own and intend to add. The panel processes photos locally. Home Assistant stores the encrypted codes and their key on the same host. Keep your labels and protect your backups. [Read the security guide](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/SECURITY.md).
+[Manual installation and upgrades](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/installation.md) · [Troubleshooting](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/troubleshooting.md) · [Security](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/SECURITY.md)
+<!-- ha-marketplace:exclude-end -->
+
+## What you need
+
+- **Home Assistant 2026.12.3 or later** with administrator access over HTTPS.
+- **One [Matter Server](https://www.home-assistant.io/integrations/matter/)** connected through Home Assistant’s Matter integration. Enable Bluetooth commissioning and save your Wi-Fi credentials or Thread dataset in Matter Server.
+- **A connectable [Bluetooth adapter or proxy](https://www.home-assistant.io/integrations/bluetooth/)** and the original Matter QR label for each device.
 
 <!-- ha-marketplace:exclude-start -->
 ## Install
 
-[Open Matter Keeper in Home Assistant Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=dvsklj&repository=home-assistant-matter-keeper&category=integration)
+Open the Marketplace link above and select **Install**. Connect GitHub or restart Home Assistant if prompted.
 
-You can also open **Settings → Marketplace → Add from link**, enter `https://github.com/dvsklj/home-assistant-matter-keeper` and choose **Integration** if prompted. Adding a custom link requires a GitHub connection in Home Assistant. Review the community software notice, install the integration and restart if requested.
-
-For an existing manual installation, [read the upgrade instructions](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/installation.md) first.
+You can also choose **Settings → Marketplace → Add from link** and paste `https://github.com/dvsklj/home-assistant-matter-keeper`.
 <!-- ha-marketplace:exclude-end -->
 
-## Set up
+## Set up Matter Keeper
 
-Open **Settings → Devices & services → Add integration → Matter Keeper** and finish setup. Refresh the browser, then open **Matter Keeper** from the administrator sidebar.
+1. [Add the integration](https://my.home-assistant.io/redirect/config_flow_start/?domain=matter_keeper) or search for **Matter Keeper** under **Settings → Devices & services → Add integration**.
+2. Finish setup and refresh the page. Open **Matter Keeper** in the sidebar.
 
-| What you want to do | Where to start |
+## Save your first code
+
+**Saving a code enables automatic pairing.** Only scan labels you trust. Use **Scan live**, choose a photo or paste the full code beginning with `MT:`.
+
+| What you have | What to do in Matter Keeper |
 | --- | --- |
-| Protect a device already in Matter | Under **Already in Matter**, choose **Save QR** beside its node. Keep the device paired. |
-| Name a new device before pairing | Choose **Add device**, enter its name and room, then save its label. |
-| Add several devices | Choose **Scan codes**, then **Save & scan next** for each label, including the last. Choose **Done** when finished. |
-| Place identical lights | [Create a position plan](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/positions.md). Scan by position with **Scan QR**, or scan in any order and use **Blink & assign** once the lights pair. |
+| Already paired | Under **Already in Matter**, find the correct device and select **Save QR**. Leave it paired and keep **Recover after a factory reset** enabled. |
+| One new device | Select **Add device**, enter a name, choose a room and scan the label. Put the device in pairing mode. |
+| Several new devices | Select **Scan codes**. Tap **Save & scan next** after every label, including the last one. Tap **Done** to close the scanner. Devices pair one at a time. |
 
-## If a device resets
+If a photo contains several labels, tap the centre of the one you want in the preview. [More scanning tips](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/troubleshooting.md)
 
-Leave the original node in Matter. Keep the device powered and in pairing mode. Matter Keeper checks Bluetooth every 30 seconds. Recovery waits for an offline original and a matching setup signal. An ordinary network outage alone cannot start a pairing attempt.
+## Place identical lights
 
-When the identity matches, the integration can restore the room, name and a single main light entity ID. Automations that use device IDs and secondary entities may need attention. If an attempt stalls, check Matter for a newly paired node before retrying.
+You can install eight downlights without tracking which bulb came from which box.
 
-## Compatibility
+1. [Create a position plan](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/positions.md) with a name, room and light entity ID for each spot. You only need this file if you want to assign positions.
+2. Choose **Scan codes** and save each label. Tap **Done**, then **Blink & assign** once a new light is online.
+3. Tap the position of the bulb that blinked twice. The next bulb blinks automatically. If you’re unsure, choose **Blink again** or **Skip**.
 
-This community integration supports standalone devices with standard Bluetooth commissioning QR codes and identifying advertisements. Wi-Fi and Thread depend on the controller, radios and network. Use the official Matter flow for bridges, manual numeric codes, combined labels and custom commissioning flows. The vault accepts up to 256 records. Devices sharing a setup discriminator cannot both be enrolled.
+Already know which label goes where? Choose **Scan QR** beside that position instead.
 
-## Guides and support
+![Matter Keeper showing two open positions, a bulb ready to identify and the status of three saved devices](https://raw.githubusercontent.com/dvsklj/home-assistant-matter-keeper/main/docs/panel.png)
 
-- [Installation, upgrades and removal](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/installation.md)
-- [Scanning labels and reading device status](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/troubleshooting.md)
-- [Light positions and groups](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/positions.md)
-- [How matching and recovery work](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/recovery.md)
-- [Security, backups and private reports](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/SECURITY.md)
-- [Development and testing](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/CONTRIBUTING.md) · [Third-party notices](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/THIRD_PARTY.md)
+## After a factory reset
 
-[Report a bug](https://github.com/dvsklj/home-assistant-matter-keeper/issues) with your Home Assistant version and the status text. Leave out QR codes, photos of labels, host addresses and backup files.
+**Keep the original entry in Matter.** Power the device and put it in pairing mode. Matter Keeper checks Bluetooth every 30 seconds. Recovery starts only when the original is offline and a matching setup signal appears. A network outage alone won’t trigger pairing.
 
-## License
+Check **Saved devices** for progress. If an attempt times out, look for a new device in Matter before retrying. After recovery, check your light groups and any automations that use device IDs or secondary entities. [How recovery works](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/recovery.md)
 
-Matter Keeper is available under the [MIT license](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/LICENSE). The QR decoders retain their [upstream licenses](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/THIRD_PARTY.md).
+## Compatibility and privacy
+
+Matter Keeper supports standalone Matter devices that advertise identifying information during standard Bluetooth setup. Use the official Matter setup for bridges, numeric setup codes, combined labels or custom pairing flows. You can save up to 256 devices. Two labels with the same Matter setup discriminator cannot both be enrolled.
+
+Photos stay in your browser. The encrypted codes and their key live on the same Home Assistant host. Anyone with both files can read the codes. Keep your original labels and protect your backups. [Security and backup guide](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/SECURITY.md)
+
+## Help and development
+
+- [Troubleshoot a device status](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/troubleshooting.md) or [report a bug](https://github.com/dvsklj/home-assistant-matter-keeper/issues/new). Include your Home Assistant version and the status text. Leave out codes, label photos, addresses and backups.
+- [Report a security issue privately](https://github.com/dvsklj/home-assistant-matter-keeper/security/advisories/new).
+- [Run the tests and contribute](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/CONTRIBUTING.md). Matter Keeper uses the [MIT license](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/LICENSE). The QR readers retain their [upstream licenses](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/THIRD_PARTY.md).
