@@ -1,0 +1,412 @@
+"""Only public example payloads or synthetic devices are used in tests."""
+
+import asyncio
+import json
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock, Mock
+
+import pytest
+from aiohttp.test_utils import make_mocked_request
+from cryptography.fernet import InvalidToken
+from homeassistant.components.http import KEY_HASS
+from homeassistant.exceptions import Unauthorized
+
+from custom_components.matter_keeper import Admin
+from custom_components.matter_keeper.manager import Manager
+from custom_components.matter_keeper.model import SERVICE, Record, Rejected, parse_qr, scan
+from custom_components.matter_keeper.vault import Vault
+
+CODE = "MT:Y.K9042C00KA0648G00"
+KEY = (65521, 32768, 3840)
+ATTRS = {"0/40/2": 65521, "0/40/4": 32768, "0/40/18": "stable"}
+SIGNAL = {3840: {"a": KEY}}
+
+
+ADV = bytes.fromhex("00000ff1ff008000")
+
+
+def packet(addr="a", stamp=100, raw=ADV):
+    return NS(service_data={SERVICE: raw}, address=addr, time=stamp)
+
+
+def test_reference_vector():
+    assert parse_qr(CODE) == KEY
+    assert scan([packet()], 101) == SIGNAL
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        123,
+        "",
+        "00000000000",
+        "MT:" + "A" * 513,
+        "MT:" + "." * 19,
+        CODE + "?",
+        CODE.lower(),
+        "MT:" + "0" * 19,
+        CODE + "0",
+    ],
+)
+def test_invalid_qr(bad):
+    with pytest.raises(Rejected):
+        parse_qr(bad)
+
+
+def test_discovery():
+    assert not scan([packet(stamp=0), packet(raw=b"short"), packet(stamp=110)], 101)
+    row = Record("One", "", CODE)
+    assert row.state({}, scan([packet(), packet("b")], 101), 120) == "Conflicting signal"
+    assert row.state({}, {3840: {"x": (1, 1, 3840)}}, 120) == "Conflicting signal"
+    assert row.state({}, SIGNAL, 120) == "Ready"
+
+
+def test_vault(tmp_path):
+    vault = Vault(tmp_path)
+    assert vault.load() == ([], False, 0)
+    item = Record("Name", "", CODE)
+    vault.write([item], True, 50)
+    assert Vault(tmp_path).load() == ([item], True, 50)
+    assert CODE not in repr(item)
+    assert vault.file.stat().st_mode & 0o777 == 0o600
+    assert vault.key.stat().st_mode & 0o777 == 0o600
+    data = vault.file.read_bytes()
+    assert CODE.encode() not in data and b"Name" not in data
+    vault.file.write_bytes(data[:-6] + b"xxxxxx")
+    with pytest.raises(InvalidToken):
+        vault.load()
+    vault.key.unlink()
+    with pytest.raises(ValueError):
+        vault.load()
+    assert not vault.key.exists()
+
+
+@pytest.fixture
+async def keeper(tmp_path):
+    client = NS(
+        connection=NS(connected=True),
+        server_info=NS(
+            bluetooth_enabled=True,
+            ble_proxy_enabled=False,
+            wifi_credentials_set=True,
+            thread_credentials_set=False,
+        ),
+        commission_with_code=AsyncMock(return_value=NS(node_id=7, attributes=ATTRS)),
+    )
+    hass = NS(async_add_executor_job=asyncio.to_thread)
+    keeper = Manager(hass, None, Vault(tmp_path))
+    await keeper.open()
+    keeper.connection = lambda: (None, client)
+    keeper.inventory = lambda: {}
+    keeper.areas = lambda: {"test": "Test"}
+    keeper.observe = lambda: SIGNAL
+    return keeper
+
+
+async def enroll(keeper, **opts):
+    await keeper.change({"action": "add", "name": "Lamp", "qr": CODE, **opts})
+    return keeper.rows[0]
+
+
+async def test_first_pair(keeper):
+    await enroll(keeper)
+    with pytest.raises(Rejected):
+        await enroll(keeper)
+    await keeper.tick()
+    assert keeper.rows[0].node == 7
+    keeper.connection()[1].commission_with_code.assert_awaited_once_with(CODE, network_only=False)
+    assert CODE not in json.dumps(keeper.status())
+    await keeper.tick()
+    assert keeper.connection()[1].commission_with_code.await_count == 1
+
+
+async def test_review_failures_survive_reboot(keeper, caplog):
+    client = keeper.connection()[1]
+    client.commission_with_code.side_effect = RuntimeError(CODE)
+    await enroll(keeper)
+    for i in range(3):
+        await keeper.tick()
+        await keeper.open()
+        assert keeper.rows[0].tries == i + 1
+        keeper.deadline = 0
+        await keeper.tick()
+        assert client.commission_with_code.await_count == i + 1
+        keeper.rows[0].due = 0
+    await keeper.tick()
+    assert client.commission_with_code.await_count == 3
+    assert keeper.status()["saved"][0]["state"] == "Retry limit"
+    assert CODE not in caplog.text
+    await keeper.change({"action": "retry", "id": keeper.rows[0].id})
+    assert keeper.rows[0].tries == 0
+
+
+async def test_existing_offline_and_confirmed_advertisement(keeper):
+    nodes = {3: {"key": KEY[:2], "uid": "stable", "online": True}}
+    keeper.inventory = lambda: nodes
+    row = await enroll(keeper, node=3, recovery=True)
+    await keeper.tick()
+    assert row.tries == 0
+    nodes[3]["online"] = False
+    keeper.observe = lambda: {}
+    await keeper.tick()
+    assert row.tries == 0
+    keeper.observe = lambda: SIGNAL
+    await keeper.tick()
+    assert (row.node, row.previous) == (7, [3])
+    assert row.metadata_pending
+    nodes[7] = nodes[3].copy()
+    keeper.apply_metadata = AsyncMock()
+    keeper.deadline = 0
+    await keeper.tick()
+    keeper.apply_metadata.assert_awaited_once()
+    assert keeper.connection()[1].commission_with_code.await_count == 1
+
+
+async def test_timeout_unknown_state(keeper):
+    row = await enroll(keeper)
+    keeper.connection()[1].commission_with_code.side_effect = TimeoutError()
+    await keeper.tick()
+    assert row.hold == "Check timeout in Matter"
+    await keeper.open()
+    assert keeper.rows[0].hold == row.hold
+
+
+async def test_storage_failure_does_not_pair(keeper):
+    await enroll(keeper)
+    keeper.vault.write = Mock(side_effect=OSError("Disk full"))
+    await keeper.tick()
+    assert keeper.broken
+    keeper.connection()[1].commission_with_code.assert_not_awaited()
+
+
+async def test_unknown_identity_no_rename(keeper):
+    keeper.inventory = lambda: {3: {"key": KEY[:2], "uid": "other", "online": False}}
+    row = await enroll(keeper, node=3, recovery=True)
+    await keeper.tick()
+    assert row.hold == "Check identity in Matter"
+    assert not row.metadata_pending and row.node == 3
+
+
+async def test_pause_resume_forget(keeper):
+    row = await enroll(keeper)
+    await keeper.change({"action": "pause", "value": True})
+    await keeper.tick()
+    await keeper.open()
+    assert keeper.paused
+    await keeper.change({"action": "pause", "value": False})
+    await keeper.change({"action": "enabled", "id": row.id, "value": False})
+    await keeper.tick()
+    keeper.connection()[1].commission_with_code.assert_not_awaited()
+    await keeper.change({"action": "forget", "id": row.id})
+    await keeper.open()
+    assert not keeper.rows
+
+
+async def test_overlap(keeper):
+    client = keeper.connection()[1]
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def commission(*a, **kw):
+        started.set()
+        await release.wait()
+        return NS(node_id=7, attributes=ATTRS)
+
+    client.commission_with_code.side_effect = commission
+    await enroll(keeper)
+    task = asyncio.create_task(keeper.tick())
+    await asyncio.wait_for(started.wait(), 3)
+    await keeper.tick()
+    assert Vault(keeper.vault.root).load()[0][0].hold == "Check interrupted attempt"
+    with pytest.raises(Rejected):
+        await keeper.change({"action": "pause", "value": True})
+    # A user can queue a second label while commissioning is in progress.
+    second = CODE[:13] + "L" + CODE[14:]
+    assert parse_qr(second)[2] != KEY[2]
+    await keeper.change({"action": "add", "auto": True, "qr": second, "recovery": True})
+    with pytest.raises(Rejected):
+        await keeper.change({"action": "add", "auto": True, "qr": second})
+    release.set()
+    await task
+    client.commission_with_code.assert_awaited_once()
+    await keeper.open()
+    assert keeper.rows[0].node == 7 and keeper.rows[1].auto
+    assert second not in json.dumps(keeper.status())
+
+
+@pytest.mark.parametrize("method", ["get", "post"])
+async def test_admin_only(method):
+    request = make_mocked_request(method.upper(), "/api/matter_keeper")
+    request["hass_user"] = NS(is_admin=False)
+    assert Admin.requires_auth
+    with pytest.raises(Unauthorized):
+        await getattr(Admin(), method)(request)
+
+
+async def test_admin_response(keeper):
+    request = make_mocked_request("GET", "/api/matter_keeper")
+    request["hass_user"] = NS(is_admin=True)
+    request.app[KEY_HASS] = NS(data={"matter_keeper": keeper})
+    await enroll(keeper)
+    result = await Admin().get(request)
+    assert result.status == 200 and result.headers["Cache-Control"] == "no-store"
+    assert CODE not in result.text
+    assert "Lamp" in result.text
+
+
+async def test_planned_light(keeper, monkeypatch):
+    from custom_components.matter_keeper import manager
+
+    slot = "light.test_position"
+    spec = dict(name="Spot A", area="test", row="Back", product=list(KEY[:2]), entity_id=slot)
+    (keeper.vault.root / "positions.json").write_text(json.dumps([spec]))
+    await keeper.open()
+    assert keeper.status()["positions"][0]["slot"] == slot
+    registry = Mock()
+    monkeypatch.setattr(manager.er, "async_get", lambda h: registry)
+    keeper.hass.states = NS(get=lambda eid: None)
+    with pytest.raises(Rejected):
+        await enroll(keeper, slot="light.unplanned")
+    with pytest.raises(Rejected):
+        await enroll(keeper, slot=slot)
+    registry.async_get.return_value = None
+    row = await enroll(keeper, slot=slot, recovery=True)
+    assert (row.name, row.area, row.light_id) == ("Spot A", "test", slot)
+    await keeper.tick()
+    await keeper.open()
+    assert not keeper.status()["positions"]
+    row = keeper.rows[0]
+    keeper.device = lambda *args: NS(id="new")
+    monkeypatch.setattr(manager, "light", lambda *a: NS(entity_id="light.generic"))
+    dev = Mock()
+    monkeypatch.setattr(manager.dr, "async_get", lambda h: dev)
+    await keeper.apply_metadata(row, NS(entry_id="m"), None, {})
+    registry.async_update_entity.assert_called_once_with("light.generic", new_entity_id=slot)
+    dev.async_update_device.assert_called_once_with("new", name_by_user="Spot A", area_id="test")
+
+
+@pytest.mark.parametrize("initial", ["on", "off"])
+async def test_two_blinks_and_state_restoration(initial, monkeypatch):
+    from custom_components.matter_keeper import placement
+
+    service = AsyncMock()
+    hass = NS(states=NS(get=lambda eid: NS(state=initial)), services=NS(async_call=service))
+    monkeypatch.setattr(placement.asyncio, "sleep", AsyncMock())
+    await placement.pulse(hass, "light.one")
+    other = "off" if initial == "on" else "on"
+    assert [call.args[1] for call in service.await_args_list] == [
+        "turn_" + other,
+        "turn_" + initial,
+    ] * 2
+    assert all(call.args[2] == {"entity_id": "light.one"} for call in service.await_args_list)
+    service.reset_mock()
+    service.side_effect = [TimeoutError(), None]
+    with pytest.raises(Rejected, match="interrupted"):
+        await placement.pulse(hass, "light.one")
+    assert service.await_args_list[-1].args[1] == "turn_" + initial
+
+
+@pytest.mark.parametrize("interruption", ["none", "save", "rename"])
+async def test_blink_assign_and_resume(keeper, monkeypatch, interruption):
+    from custom_components.matter_keeper import manager, placement
+
+    slot = "light.test_position"
+    spec = dict(name="Spot A", area="test", row="Back", product=list(KEY[:2]), entity_id=slot)
+    (keeper.vault.root / "positions.json").write_text(json.dumps([spec]))
+    await keeper.open()
+    row = await enroll(keeper, auto=True, recovery=True)
+    await keeper.tick()
+    assert row.node == 7 and row.unplaced
+    nodes = {7: dict(key=KEY[:2], uid="stable", online=True)}
+    keeper.inventory = lambda: nodes
+    client = keeper.connection()[1]
+    keeper.connection = lambda: (NS(entry_id="m"), client)
+    keeper.device = lambda *args: NS(id="new")
+    keeper.hass.states = NS(get=lambda eid: None)
+    registry = Mock()
+    registry.async_get.return_value = None
+    dev = Mock()
+    monkeypatch.setattr(manager.er, "async_get", lambda h: registry)
+    monkeypatch.setattr(manager.dr, "async_get", lambda h: dev)
+    for module in (manager, placement):
+        monkeypatch.setattr(module, "light", lambda *a: NS(entity_id="light.generic"))
+    pulse = AsyncMock()
+    monkeypatch.setattr(placement, "pulse", pulse)
+    await keeper.tick()
+    assert keeper.status()["saved"][0]["ready_to_place"]
+    blink = {"action": "blink", "id": row.id, "entity_id": "light.not_allowed"}
+    assign = {"action": "assign", "id": row.id, "slot": slot}
+    with pytest.raises(Rejected):
+        await keeper.change(assign)
+    first = await keeper.change(blink)
+    pulse.assert_awaited_once_with(keeper.hass, "light.generic")
+    second = await keeper.change(blink)
+    with pytest.raises(Rejected):
+        await keeper.change({**assign, **first})
+    with pytest.raises(Rejected):
+        await keeper.change({**assign, **second, "slot": "light.other"})
+    nodes[7]["online"] = False
+    with pytest.raises(Rejected):
+        await keeper.change({**assign, **second})
+    nodes[7]["online"] = True
+    registry.async_get.return_value = object()
+    with pytest.raises(Rejected):
+        await keeper.change({**assign, **second})
+    registry.async_get.return_value = None
+    if interruption == "save":
+        monkeypatch.setattr(keeper.vault, "write", Mock(side_effect=OSError()))
+        with pytest.raises(Rejected, match="Storage unavailable"):
+            await keeper.change({**assign, **second})
+        assert keeper.broken and row.unplaced and not row.light_id
+        registry.async_update_entity.assert_not_called()
+        return
+    if interruption == "rename":
+        registry.async_update_entity.side_effect = ValueError()
+        with pytest.raises(Rejected, match="Position saved"):
+            await keeper.change({**assign, **second})
+        await keeper.open()
+        assert keeper.rows[0].metadata_pending and not keeper.status()["positions"]
+        registry.async_update_entity.reset_mock(side_effect=True)
+        await keeper.tick()
+    else:
+        await keeper.change({**assign, **second})
+    registry.async_update_entity.assert_called_once_with("light.generic", new_entity_id=slot)
+    dev.async_update_device.assert_called_with("new", name_by_user="Spot A", area_id="test")
+    await keeper.open()
+    saved = keeper.rows[0]
+    assert saved.name == "Spot A" and saved.light_id == slot and saved.recovery
+    assert not saved.unplaced and not keeper.status()["positions"]
+    with pytest.raises(Rejected):
+        await keeper.change(blink)
+    assert pulse.await_count == 2
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"name": ""},
+        {"product": [True, 12]},
+        {"product": [1]},
+        {"entity_id": "switch.desk"},
+        {"area": 42},
+        {"row": None},
+        {"product": [1, 65536]},
+        {"product": "123"},
+    ],
+)
+async def test_bad_plan_does_not_stop_recovery(keeper, override):
+    row = await enroll(keeper, recovery=True)
+    spec = dict(
+        name="Desk", area="office", row="Back", product=list(KEY[:2]), entity_id="light.desk"
+    )
+    (keeper.vault.root / "positions.json").write_text(
+        json.dumps([spec, {**spec, "entity_id": "light.other", **override}])
+    )
+    await keeper.open()
+    assert keeper.rows[0].id == row.id
+    status = keeper.status()
+    assert not status["positions"]
+    assert "positions.json" in status["issue"]
+    assert CODE not in str(status)
+    await keeper.tick()
+    assert keeper.rows[0].node == 7

@@ -1,0 +1,14 @@
+{
+  "title": "Matter Keeper",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up Matter Keeper",
+        "description": "Connect one running Matter Server before setup. Use the administrator sidebar to save original labels. Saving a code enables automatic pairing. Home Assistant keeps the encrypted codes and key on this host."
+      }
+    },
+    "abort": {
+      "already_configured": "Matter Keeper is already configured."
+    }
+  }
+}

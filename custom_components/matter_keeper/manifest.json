@@ -1,0 +1,27 @@
+{
+  "domain": "matter_keeper",
+  "name": "Matter Keeper",
+  "categories": [
+    "hubs_protocols.wireless_protocols"
+  ],
+  "codeowners": [
+    "@dvsklj"
+  ],
+  "config_flow": true,
+  "connectivity": [
+    "matter"
+  ],
+  "dependencies": [
+    "bluetooth",
+    "frontend",
+    "http",
+    "matter",
+    "panel_custom"
+  ],
+  "documentation": "https://github.com/dvsklj/home-assistant-matter-keeper",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/dvsklj/home-assistant-matter-keeper/issues",
+  "single_config_entry": true,
+  "version": "1.4.0"
+}
