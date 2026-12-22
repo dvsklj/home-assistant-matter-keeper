@@ -24,4 +24,4 @@ Only restore from a trusted source, with the corresponding integration version. 
 
 ## Private disclosure
 
-Use **Security → Report a vulnerability** on GitHub if available. Include affected versions and steps to reproduce with invented devices. Never upload real QR material, credentials or vault files, even in a private report. Do not post sensitive details in public issues.
+Use [Report a vulnerability](https://github.com/dvsklj/home-assistant-matter-keeper/security/advisories/new) on GitHub. Include affected versions and steps to reproduce with invented devices. Never upload real QR material, credentials or vault files, even in a private report. Do not post sensitive details in public issues.

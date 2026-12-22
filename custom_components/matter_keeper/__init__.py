@@ -13,10 +13,13 @@ from homeassistant.components.http import (
     require_admin,
 )
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import config_validation as cv
 
 from .manager import DOMAIN, Manager
 from .model import Rejected
 from .vault import Vault
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 SLUG = "matter-keeper"
 ASSETS = "/matter_keeper_static"

@@ -77,3 +77,9 @@ def test_published_guides(tmp_path):
     example = (ROOT / "docs" / "positions.md").read_text().split("```json")[1].split("```")[0]
     (tmp_path / "positions.json").write_text(example)
     assert len(Vault(tmp_path).positions()) == 2
+
+
+def test_ui_setup_schema():
+    from custom_components.matter_keeper import CONFIG_SCHEMA
+
+    assert CONFIG_SCHEMA({}) == {}
