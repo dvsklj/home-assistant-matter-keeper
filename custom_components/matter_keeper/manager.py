@@ -6,6 +6,7 @@ import time
 
 from homeassistant.components import bluetooth
 from homeassistant.components.matter.helpers import get_node_device_identifier
+from homeassistant.core import callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -36,6 +37,41 @@ class Manager:
         self.closed = False
         self.broken = False
         self.identifying = None
+        self.timer = None
+        self.strengths = {}
+        self.attempts = {}
+
+    @callback
+    def advertised(self, info, _change):
+        """A packet only wakes the queue. Recheck all addresses before pairing."""
+        if self.closed or self.broken or self.busy or self.paused or not self.rows:
+            return
+        seen = scan([info], bluetooth.MONOTONIC_TIME())
+        if seen and any(r.enabled and r.key[2] in seen for r in self.rows):
+            self.wake()
+
+    def wake(self, delay=2):
+        """Coalesce bursts. A later advertisement cannot postpone a pending check."""
+        if not self.entry or self.closed or self.broken:
+            return
+        loop = asyncio.get_running_loop()
+        when = loop.time() + max(0.25, delay)
+        if self.timer:
+            if self.timer.when() <= when:
+                return
+            self.timer.cancel()
+        self.timer = loop.call_at(when, self._run)
+
+    def _run(self):
+        self.timer = None
+        if not self.closed:
+            self.entry.async_create_background_task(self.hass, self.tick(), "Matter Keeper check")
+
+    def close(self):
+        self.closed = True
+        if self.timer:
+            self.timer.cancel()
+            self.timer = None
 
     async def open(self):
         self.rows, self.paused, self.deadline = await self.hass.async_add_executor_job(
@@ -104,7 +140,18 @@ class Manager:
 
     def observe(self):
         infos = bluetooth.async_discovered_service_info(self.hass, connectable=True)
-        return scan(infos, bluetooth.MONOTONIC_TIME())
+        self.strengths = {}
+        return scan(infos, bluetooth.MONOTONIC_TIME(), self.strengths)
+
+    def signal_strength(self, row, seen):
+        """Only report strength for one unambiguous product and address."""
+        signals = seen.get(row.key[2], {})
+        if len(signals) != 1:
+            return None
+        address, key = next(iter(signals.items()))
+        if key == row.key:
+            return self.strengths.get((key[2], address))
+        return None
 
     def status(self):
         _, client = self.connection()
@@ -116,6 +163,13 @@ class Manager:
         saved = []
         for r in self.rows:
             state = "Pairing" if self.busy == r.id else r.state(nodes, seen, now)
+            conflict = ""
+            rssi = None
+            if state == "Conflicting signal":
+                conflict = "multiple" if len(seen[r.key[2]]) > 1 else "product"
+            elif state in ("Ready", "Cooling down"):
+                rssi = self.signal_strength(r, seen)
+            attempt = self.attempts.get(r.id, {})
             saved.append(
                 dict(
                     id=r.id,
@@ -129,6 +183,10 @@ class Manager:
                     enabled=r.enabled,
                     recovery=r.recovery,
                     state=state,
+                    conflict=conflict,
+                    rssi=rssi,
+                    duration=attempt.get("duration"),
+                    start_rssi=attempt.get("rssi"),
                     metadata_pending=r.metadata_pending,
                     light_issue=r.light_issue,
                     auto=r.auto,
@@ -141,11 +199,20 @@ class Manager:
                         and not self.paused
                     ),
                     candidate=r.candidate,
-                    held=bool(r.hold or r.tries >= LIMIT),
+                    held=state != "Pairing" and bool(r.hold or r.tries >= LIMIT),
                 )
             )
+        if not self.paused and not self.broken and not self.error:
+            queue = sorted(
+                (s for s in saved if s["state"] == "Ready" and not s["metadata_pending"]),
+                key=lambda s: s["updated"],
+            )
+            for index, item in enumerate(queue, 1):
+                item["queue"] = index
         return dict(
             saved=saved,
+            now=now,
+            next_start=self.deadline,
             positions=[
                 dict(slot=target, name=item["name"], area=item["area"], row=item["row"])
                 for target, item in self.positions.items()
@@ -271,18 +338,28 @@ class Manager:
             except Exception:
                 self.rows, self.paused = before
                 raise
+            if body.get("action") == "forget":
+                self.attempts.pop(body["id"], None)
+            if not self.paused:
+                self.wake()
 
     async def apply_metadata(self, row, entry, client, nodes):
         device = self.device(entry, client, row.node)
         if not device:
             return
         if row.previous and row.hardware:
+            # The node can arrive before HA creates its light. Give the registry
+            # time to settle before treating a missing replacement as a conflict.
+            if time.time() - row.updated < 30 and not light(
+                er.async_get(self.hass), device, entry.entry_id
+            ):
+                return
             await restore_light(self, row, entry, client, nodes, device)
         elif row.light_id and not row.previous:
             registry = er.async_get(self.hass)
             current = light(registry, device, entry.entry_id)
             if not current:
-                row.light_issue = True
+                row.light_issue = time.time() - row.updated >= 30
                 return
             if current.entity_id != row.light_id:
                 try:
@@ -299,14 +376,16 @@ class Manager:
         await self.save()
 
     async def tick(self, *_):
-        if self.closed or self.broken or self.lock.locked() or self.busy:
+        if self.closed or self.broken or self.busy:
+            return
+        if self.lock.locked():
+            self.wake()
             return
         try:
             async with self.lock:
                 entry, client = self.connection()
                 info = client.server_info
                 nodes = self.inventory()
-                signals = self.observe()
                 self.last = time.time()
                 self.error = ""
                 if self.paused:
@@ -322,16 +401,33 @@ class Manager:
                             and (not row.hardware or current.get("hardware") == row.hardware)
                         ):
                             await self.apply_metadata(row, entry, client, nodes)
+                    if row.enabled and row.metadata_pending and self.last - row.updated < 30:
+                        self.wake(3)
                 if not (info.bluetooth_enabled or info.ble_proxy_enabled) or not (
                     info.wifi_credentials_set or info.thread_credentials_set
                 ):
                     self.error = "Check Bluetooth and network credentials in Matter Server."
                     return
-                if self.last < self.deadline:
-                    return
+                # Metadata writes can yield to other tasks. Use current signals,
+                # not the ones that woke this task, when choosing the next device.
+                signals = self.observe()
                 for row in sorted(self.rows, key=lambda r: r.updated):
-                    if not row.metadata_pending and row.state(nodes, signals, self.last) == "Ready":
+                    if row.metadata_pending:
+                        continue
+                    state = row.state(nodes, signals, self.last)
+                    if state == "Conflicting signal" or (
+                        state == "Online" and row.recovery and row.key[2] in signals
+                    ):
+                        # Expired addresses and offline transitions need no new packet.
+                        self.wake(3)
+                    if state == "Cooling down" and row.due - self.last < 30:
+                        self.wake(row.due - self.last)
+                    if state == "Ready":
+                        if self.last < self.deadline:
+                            self.wake(self.deadline - self.last)
+                            return
                         self.busy = row.id
+                        self.attempts[row.id] = {"rssi": self.signal_strength(row, signals)}
                         row.begin(self.last)
                         self.deadline = self.last + 30
                         # Commit before the radio request. A crash requires human review.
@@ -340,7 +436,10 @@ class Manager:
                 else:
                     return
             # Keep enrollment open for the next unassigned code while the radio is busy.
+            started = time.monotonic()
             await self.attempt(row.qr, client, nodes)
+            self.attempts[row.id]["duration"] = round(time.monotonic() - started)
+            self.wake()
         except Rejected as exc:
             self.error = str(exc)
         except Exception:

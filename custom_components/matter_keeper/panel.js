@@ -115,6 +115,11 @@ class Keeper extends HTMLElement {
     this.attachShadow({ mode: "open" });
     this.main = el("main");
     this.dialog = el("dialog");
+    this.seq = 0;
+    this.refresh = () => {
+      clearTimeout(this.timer);
+      if (!document.hidden) this.load();
+    };
     this.main.append(el("h1", "Matter Keeper"), el("p", "Checking Matter Server…"));
     this.dialog.setAttribute("aria-labelledby", "dialog-title");
     this.shadowRoot.append(el("style", styles), this.main, this.dialog);
@@ -133,7 +138,11 @@ class Keeper extends HTMLElement {
     if (this.h) this.start();
   }
   disconnectedCallback() {
-    clearInterval(this.timer);
+    clearTimeout(this.timer);
+    document.removeEventListener("visibilitychange", this.refresh);
+    window.removeEventListener("pageshow", this.refresh);
+    window.removeEventListener("online", this.refresh);
+    ++this.seq;
     this.started = false;
     this.dispose?.();
     this.dialog.close();
@@ -141,26 +150,50 @@ class Keeper extends HTMLElement {
   start() {
     if (this.started) return;
     this.started = true;
+    document.addEventListener("visibilitychange", this.refresh);
+    window.addEventListener("pageshow", this.refresh);
+    window.addEventListener("online", this.refresh);
     this.load();
-    this.timer = setInterval(() => {
-      if (
-        !document.hidden &&
-        !this.dialog.open &&
-        (!this.shadowRoot.activeElement ||
-          !this.shadowRoot.activeElement.matches(":focus-visible")) &&
-        !this.main.querySelector("details[open]")
-      )
-        this.load();
-    }, 15000);
   }
   async load() {
-    if (!this.isConnected) return;
-    const seq = (this.seq = (this.seq || 0) + 1);
+    clearTimeout(this.timer);
+    if (!this.isConnected || document.hidden || this.dialog.open) return;
+    const seq = ++this.seq;
+    let delay = 5000;
     try {
       const data = await this.h.callApi("GET", "matter_keeper");
-      if (seq === this.seq && !this.dialog.open) this.render(data);
+      if (seq !== this.seq || this.dialog.open || document.hidden) return;
+      const { last, now, ...snapshot } = data;
+      const active =
+        data.signals ||
+        data.saved.some(
+          (row) =>
+            row.metadata_pending || ["Ready", "Pairing", "Conflicting signal"].includes(row.state),
+        );
+      delay = active ? 2000 : 8000;
+      const signature = JSON.stringify(snapshot);
+      if (signature !== this.signature) {
+        this.render(data);
+        this.signature = signature;
+      }
+      this.main.querySelector(".stale")?.remove();
+      this.checked.textContent = last
+        ? "Checked " + new Date(last * 1000).toLocaleTimeString()
+        : "Waiting for first scan";
+      for (const clock of this.main.querySelectorAll("[data-start]")) {
+        const seconds = Math.max(0, Math.floor((now || Date.now() / 1000) - clock.dataset.start));
+        clock.textContent = "Pairing · " + seconds + " s";
+      }
     } catch (err) {
-      if (seq === this.seq && !this.dialog.open)
+      if (seq !== this.seq || this.dialog.open) return;
+      if (this.data && ![401, 403].includes(err?.status_code ?? err?.status)) {
+        if (!this.main.querySelector(".stale"))
+          this.main.prepend(
+            el("p", "Updates unavailable. Showing the last check. Retrying…", "warn stale"),
+          );
+      } else {
+        this.data = null;
+        this.signature = null;
         this.main.replaceChildren(
           el("h1", "Matter Keeper"),
           el(
@@ -170,6 +203,10 @@ class Keeper extends HTMLElement {
           ),
           button("Try again", () => this.load()),
         );
+      }
+    } finally {
+      if (seq === this.seq && this.isConnected && !document.hidden && !this.dialog.open)
+        this.timer = setTimeout(() => this.load(), delay);
     }
   }
   async save(body) {
@@ -228,6 +265,12 @@ class Keeper extends HTMLElement {
   render(data) {
     this.data = data;
     const m = this.main;
+    const top = this.scrollTop;
+    const open = new Set(
+      [...m.querySelectorAll("details[open]")].map((e) => e.parentNode.dataset.key),
+    );
+    const focus = this.shadowRoot.activeElement;
+    const scope = focus?.closest("[data-key]")?.dataset.key;
     m.replaceChildren();
     const header = el("header"),
       lead = el("div", undefined, "lead"),
@@ -239,7 +282,7 @@ class Keeper extends HTMLElement {
     menu.setAttribute("aria-label", "Toggle sidebar");
     lead.append(
       el("h1", "Matter Keeper"),
-      el("p", data.paused ? "Automatic pairing paused" : "Bluetooth check every 30 s"),
+      el("p", data.paused ? "Automatic pairing paused" : "Listening for Matter devices"),
     );
     actions.append(
       button(data.paused ? "Resume" : "Pause", () =>
@@ -269,20 +312,30 @@ class Keeper extends HTMLElement {
         ),
       );
     }
+    this.checked = el("span");
     strip.append(
-      el("span", data.signals + " in pairing mode"),
-      el(
-        "span",
-        data.last
-          ? "Checked " +
-              new Date(data.last * 1000).toLocaleTimeString([], {
-                hour: "2-digit",
-                minute: "2-digit",
-              })
-          : "Waiting for first scan",
-      ),
+      el("span", data.signals === 1 ? "1 pairing signal" : data.signals + " pairing signals"),
+      this.checked,
     );
     m.append(strip);
+    const pairing = data.saved.find((row) => row.state === "Pairing");
+    const queued = data.saved.filter((row) => row.queue);
+    if (pairing || queued.length) {
+      const first = queued.find((row) => row.queue === 1);
+      const activity = el(
+        "p",
+        [
+          pairing && "Pairing " + pairing.name,
+          first && "Up next — " + first.name,
+          queued.length > 1 && queued.length + " queued",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+        "row setup",
+      );
+      activity.setAttribute("role", "status");
+      m.append(activity);
+    }
     if (data.issue) m.append(el("div", data.issue, "warn"));
     if (data.paused)
       m.append(
@@ -315,6 +368,7 @@ class Keeper extends HTMLElement {
       for (const row of rows) {
         const line = el("div", undefined, "row"),
           caption = el("div", undefined, "lead");
+        line.dataset.key = saved ? row.id : "node-" + row.node;
         caption.append(
           el("b", row.name),
           el(
@@ -344,26 +398,31 @@ class Keeper extends HTMLElement {
             row.state === "Conflicting signal";
           const state = row.light_issue
             ? "Check light ID"
-            : row.metadata_pending && row.state === "Online"
+            : row.metadata_pending && !attention && row.enabled
               ? "Applying settings"
-              : row.state;
-          line.append(
-            el(
-              "span",
-              state,
-              attention ? "status attention" : state === "Online" ? "status" : "status waiting",
-            ),
+              : row.queue
+                ? "Queued · #" + row.queue
+                : row.state;
+          const status = el(
+            "span",
+            state,
+            attention ? "status attention" : state === "Online" ? "status" : "status waiting",
           );
+          if (state === "Pairing" && row.updated) status.dataset.start = row.updated;
+          line.append(status);
           const extra = el("details"),
             act = el("div", undefined, "actions");
           const summary = el("summary", "Manage device");
+          extra.open = open.has(line.dataset.key);
           summary.setAttribute("aria-label", "Manage device " + row.name);
           extra.append(summary);
           if (row.state === "Conflicting signal")
             extra.append(
               el(
                 "p",
-                "More than one signal or a different product matches this identifier. Keep only the intended device in pairing mode.",
+                row.conflict === "product"
+                  ? "Another product is using this setup identifier. Check the original label."
+                  : "Several Bluetooth addresses share this setup identifier. Old signals expire after 30 seconds. If this persists, leave only this device in pairing mode.",
               ),
             );
           if (row.state === "Waiting for Bluetooth")
@@ -384,9 +443,23 @@ class Keeper extends HTMLElement {
             extra.append(
               el("p", "Next check after " + new Date(row.due * 1000).toLocaleTimeString() + "."),
             );
+          if (row.queue && !pairing && data.next_start > data.now)
+            extra.append(
+              el(
+                "p",
+                "Next start after " + new Date(data.next_start * 1000).toLocaleTimeString() + ".",
+              ),
+            );
+          if (row.rssi != null) extra.append(el("p", "Bluetooth signal · " + row.rssi + " dBm"));
+          if (row.start_rssi != null)
+            extra.append(el("p", "Signal at pairing start · " + row.start_rssi + " dBm"));
+          if (row.duration != null)
+            extra.append(el("p", "Last pairing attempt · " + row.duration + " s"));
           if (row.positions?.length && row.ready_to_place)
             extra.append(el("p", "Use Blink & assign to choose this light’s position."));
-          if (row.tries)
+          if (row.state === "Pairing")
+            extra.append(el("p", "Attempt " + row.tries + " of 3. Keep the device powered."));
+          else if (row.tries)
             extra.append(
               el(
                 "p",
@@ -480,6 +553,7 @@ class Keeper extends HTMLElement {
         for (const pos of data.positions.filter((p) => p.row === row)) {
           const line = el("div", undefined, "row"),
             caption = el("div", undefined, "lead");
+          line.dataset.key = pos.slot;
           caption.append(el("b", pos.name), el("p", data.areas[pos.area]));
           line.append(
             caption,
@@ -491,6 +565,16 @@ class Keeper extends HTMLElement {
     }
     group("Saved devices", data.saved, true);
     if (data.available.length) group("Already in Matter", data.available, false);
+    if (focus)
+      [...m.querySelectorAll("button,summary")]
+        .find(
+          (item) =>
+            item.closest("[data-key]")?.dataset.key === scope &&
+            item.tagName === focus.tagName &&
+            item.textContent === focus.textContent,
+        )
+        ?.focus({ preventScroll: true });
+    this.scrollTop = top;
   }
   async placement() {
     const dialog = this.dialog;
@@ -563,7 +647,10 @@ class Keeper extends HTMLElement {
         title.textContent = "Identifying node " + bulb.node;
         let result;
         try {
-          result = await this.h.callApi("POST", "matter_keeper", { action: "blink", id: bulb.id });
+          result = await this.h.callApi("POST", "matter_keeper", {
+            action: "blink",
+            id: bulb.id,
+          });
         } catch (err) {
           error(err, next);
           if (live()) controls.prepend(button("Skip", skip));

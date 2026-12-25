@@ -11,9 +11,53 @@ from homeassistant.helpers.http import KEY_AUTHENTICATED, KEY_HASS
 
 from custom_components.matter_keeper import Admin
 from custom_components.matter_keeper.manager import Manager, ar, bluetooth, dr
+from custom_components.matter_keeper.model import SERVICE
 from custom_components.matter_keeper.vault import Vault
 
 CODE = "MT:Y.K9042C00KA0648G00"
+
+
+async def test_passive_listener_and_timer_lifecycle(tmp_path, monkeypatch):
+    from homeassistant.helpers import event
+
+    from custom_components import matter_keeper as component
+
+    hass = NS(config=NS(path=lambda _: tmp_path), data={}, async_add_executor_job=asyncio.to_thread)
+    tasks = []
+    entry = NS(
+        async_on_unload=Mock(),
+        async_create_background_task=lambda hass, coro, name: tasks.append(
+            asyncio.create_task(coro)
+        ),
+    )
+    register = Mock()
+    interval = Mock()
+    monkeypatch.setattr(bluetooth, "async_register_callback", register)
+    monkeypatch.setattr(event, "async_track_time_interval", interval)
+    monkeypatch.setattr(component.panel_custom, "async_register_panel", AsyncMock())
+    monkeypatch.setattr(component.frontend, "async_remove_panel", Mock())
+    monkeypatch.setattr(Manager, "connection", Mock())
+    monkeypatch.setattr(Manager, "tick", AsyncMock())
+    assert await component.async_setup_entry(hass, entry)
+    await asyncio.gather(*tasks)
+    keeper = entry.runtime_data
+    register.assert_called_once_with(
+        hass,
+        keeper.advertised,
+        {"service_data_uuid": SERVICE, "connectable": True},
+        bluetooth.BluetoothScanningMode.PASSIVE,
+    )
+    assert interval.call_args.args[2].total_seconds() == 30
+    entry.async_on_unload.assert_any_call(register.return_value)
+    entry.async_on_unload.assert_any_call(interval.return_value)
+    keeper.wake()
+    timer = keeper.timer
+    keeper.busy = "pairing"
+    assert not await component.async_unload_entry(hass, entry)
+    assert not timer.cancelled()
+    keeper.busy = ""
+    assert await component.async_unload_entry(hass, entry)
+    assert timer.cancelled() and keeper.closed and not hass.data
 
 
 async def test_real_route_permissions_and_inventory(tmp_path, monkeypatch, aiohttp_client):

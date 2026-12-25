@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock
 
@@ -224,6 +225,11 @@ async def test_overlap(keeper):
     second = CODE[:13] + "L" + CODE[14:]
     assert parse_qr(second)[2] != KEY[2]
     await keeper.change({"action": "add", "auto": True, "qr": second, "recovery": True})
+    second_key = parse_qr(second)
+    keeper.observe = lambda: {**SIGNAL, second_key[2]: {"b": second_key}}
+    active, waiting = keeper.status()["saved"]
+    assert active["state"] == "Pairing" and not active["held"]
+    assert waiting["queue"] == 1
     with pytest.raises(Rejected):
         await keeper.change({"action": "add", "auto": True, "qr": second})
     release.set()
@@ -232,6 +238,126 @@ async def test_overlap(keeper):
     await keeper.open()
     assert keeper.rows[0].node == 7 and keeper.rows[1].auto
     assert second not in json.dumps(keeper.status())
+
+
+async def test_quick_check_debounce_and_unload(keeper, monkeypatch):
+    """Multiple packets share a short timer, cancelled on unload."""
+    from custom_components.matter_keeper import manager
+
+    monkeypatch.setattr(manager.bluetooth, "MONOTONIC_TIME", lambda: 101)
+    await enroll(keeper)
+    keeper.entry = Mock()
+    keeper.advertised(packet(stamp=1), None)
+    keeper.advertised(packet(raw=bytes.fromhex("00010ff1ff008000")), None)
+    assert keeper.timer is None
+    keeper.advertised(packet(), None)
+    first = keeper.timer
+    assert 0 < first.when() - asyncio.get_running_loop().time() <= 2
+    keeper.advertised(packet(), None)
+    assert keeper.timer is first
+    keeper.wake(0.5)
+    assert first.cancelled()
+    next_check = keeper.timer
+    keeper.close()
+    assert next_check.cancelled()
+    keeper.advertised(packet(), None)
+    assert keeper.timer is None
+    keeper.entry.async_create_background_task.assert_not_called()
+
+
+async def test_queue_rechecks_signals_and_deadline(keeper):
+    """An old conflicting address must expire before commissioning starts."""
+    row = await enroll(keeper)
+    keeper.wake = Mock()
+    client = keeper.connection()[1]
+    keeper.observe = lambda: scan([packet("old"), packet("new", 126)], 130)
+    await keeper.tick()
+    keeper.wake.assert_called_once_with(3)
+    assert keeper.status()["saved"][0]["conflict"] == "multiple"
+    keeper.observe = lambda: {3840: {"other": (1, 1, 3840)}}
+    await keeper.tick()
+    assert keeper.status()["saved"][0]["conflict"] == "product"
+    fresh = packet("new", 126)
+    fresh.rssi = -85
+    keeper.observe = lambda: scan([packet("old"), fresh], 131, keeper.strengths)
+    keeper.deadline = time.time() + 10
+    await keeper.tick()
+    assert 0 < keeper.wake.call_args.args[0] <= 10
+    client.commission_with_code.assert_not_awaited()
+    status = keeper.status()["saved"][0]
+    assert status["queue"] == 1 and status["rssi"] == -85
+    assert "new" not in json.dumps(status) and CODE not in json.dumps(status)
+    keeper.wake.reset_mock()
+    keeper.deadline = 0
+    await keeper.tick()
+    client.commission_with_code.assert_awaited_once()
+    keeper.wake.assert_called_once_with()
+    status = keeper.status()["saved"][0]
+    assert row.metadata_pending and status["duration"] >= 0 and status["start_rssi"] == -85
+
+
+async def test_bluetooth_wake_drains_queue_without_the_periodic_tick(keeper):
+    """Two slow pairs finish in sequence, with a new inventory check between them."""
+    second = CODE[:13] + "L" + CODE[14:]
+    key = parse_qr(second)
+    await enroll(keeper)
+    await keeper.change({"action": "add", "auto": True, "qr": second})
+    keeper.observe = lambda: {**SIGNAL, key[2]: {"b": key}}
+    tasks = []
+
+    def run(hass, coro, name):
+        tasks.append(asyncio.create_task(coro))
+
+    keeper.entry = NS(async_create_background_task=run)
+    client = keeper.connection()[1]
+    events = []
+    nodes = {}
+    keeper.inventory = lambda: nodes
+
+    async def commission(code, **kwargs):
+        node = 7 if code == CODE else 8
+        nodes[node] = {"online": True, "key": KEY[:2], "uid": "stable"}
+        events.append(("pair", node))
+        return NS(node_id=node, attributes=ATTRS)
+
+    async def apply(row, *_):
+        row.metadata_pending = False
+        events.append(("restore", row.node))
+
+    client.commission_with_code.side_effect = commission
+    keeper.apply_metadata = apply
+    keeper.wake()
+    for _ in range(3):
+        # Simulate the timer firing, without waiting for wall time.
+        assert 0 < keeper.timer.when() - asyncio.get_running_loop().time() <= 2
+        keeper.timer.cancel()
+        keeper._run()
+        await tasks[-1]
+        keeper.deadline = 0  # Simulate a commission that took over 30 seconds.
+    keeper.close()
+    assert client.commission_with_code.await_count == 2
+    assert events == [("pair", 7), ("restore", 7), ("pair", 8), ("restore", 8)]
+
+
+async def test_fast_check_waits_for_light_registration(keeper, monkeypatch):
+    from custom_components.matter_keeper import manager
+
+    row = await enroll(keeper)
+    row.previous, row.hardware, row.node = [1], "synthetic", 2
+    row.metadata_pending = True
+    keeper.device = lambda *a: NS(id="new")
+    monkeypatch.setattr(manager.er, "async_get", lambda h: Mock())
+    monkeypatch.setattr(manager.dr, "async_get", lambda h: Mock())
+    monkeypatch.setattr(manager, "light", lambda *a: None)
+    restore = AsyncMock()
+    monkeypatch.setattr(manager, "restore_light", restore)
+    await keeper.apply_metadata(row, NS(entry_id="m"), None, {})
+    assert row.metadata_pending and not row.light_issue
+    restore.assert_not_awaited()
+    monkeypatch.setattr(manager, "light", lambda *a: NS(entity_id="light.new"))
+    await keeper.apply_metadata(row, NS(entry_id="m"), None, {})
+    assert not row.metadata_pending
+    restore.assert_awaited_once()
 
 
 @pytest.mark.parametrize("method", ["get", "post"])

@@ -11,18 +11,22 @@ Photos stay in the browser. Files over 24 MB or 50 megapixels need cropping. Clo
 
 ## Understand the panel
 
-The number in pairing mode counts nearby Bluetooth advertisements, including devices outside your vault. **Already in Matter** lists controller nodes with no saved link. An online node with a generic model name may be an unnamed device. Identical models alone cannot identify the correct label.
+The signal count includes nearby Bluetooth addresses, even for devices outside your vault. **Already in Matter** lists controller nodes with no saved link. An online node with a generic model name may be an unnamed device. Identical models alone cannot identify the correct label.
+
+The visible panel checks for updates about every two seconds during pairing and every eight seconds when idle. **Manage device** can stay open. Returning to the panel, regaining connectivity or closing a form triggers a fresh check. Scanning and placement dialogs keep their own state. If the panel displays a connection warning, the last check may be out of date.
+
+**Manage device** shows the last pairing duration and the signal strength at the start of that attempt when available. These details reset when Keeper reloads. More negative dBm readings indicate a weaker signal. If connections keep failing, move a Bluetooth adapter or an [active Bluetooth proxy](https://esphome.io/components/bluetooth_proxy/) closer to the device. An advertisement-only scanner cannot make the connection.
 
 | Status or symptom | What to do |
 | --- | --- |
 | Missing sidebar | Check the administrator account, integration setup and Matter Server connection. Refresh the page. |
 | Bluetooth off or missing network credentials | Check Matter Server commissioning and the connectable adapter or proxy. Supply the network details in Matter. |
 | Waiting for Bluetooth | Power the device and check its pairing window. Check Bluetooth range and the original label. |
-| Ready or Pairing | Wait for the active attempt. One device is commissioned at a time. |
+| Ready, Queued or Pairing | Follow the queue number or elapsed time. Leave the device powered. One device is commissioned at a time. |
 | Online | The bound node reports online. Check the physical light before assigning a position. |
 | Watching for reset | The original is offline. Recovery is armed and waits for a matching signal. Leave the node in place. |
 | Offline or Paused | Check power, the per-device pause switch, recovery setting and the global pause switch. |
-| Conflicting signal | More than one signal or a different product matches the setup identifier. Keep only the intended device in pairing mode. |
+| Conflicting signal | Open **Manage device**. If several addresses share an identifier, let old signals age out for 30 seconds. If it persists, leave only the intended device in pairing mode. If the product differs, check the original label. |
 | A device already uses this pairing identifier | Check for a duplicate scan. If two labels share a discriminator, use the official Matter setup for the second device. |
 | Cooling down or Retry limit | Check range and credentials. Automatic attempts wait three minutes, then six, and stop after the third failure. Inspect Matter before using **Allow retry**. |
 | Check timeout in Matter or Check interrupted attempt | An attempt may have completed. Look for an existing new node before allowing another attempt. |

@@ -5,7 +5,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from aiohttp import web
-from homeassistant.components import frontend, panel_custom
+from homeassistant.components import bluetooth, frontend, panel_custom
 from homeassistant.components.http import (
     KEY_HASS,
     HomeAssistantView,
@@ -16,7 +16,7 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from homeassistant.helpers import config_validation as cv
 
 from .manager import DOMAIN, Manager
-from .model import Rejected
+from .model import SERVICE, Rejected
 from .vault import Vault
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
@@ -98,10 +98,18 @@ async def async_setup_entry(hass, entry):
         sidebar_title="Matter Keeper",
         sidebar_icon="mdi:lightbulb-auto-outline",
         require_admin=True,
-        module_url=f"{ASSETS}/panel.js?v=1.4.0",
+        module_url=f"{ASSETS}/panel.js?v=1.5.0",
         config_panel_domain=DOMAIN,
     )
     hass.data[DOMAIN] = entry.runtime_data = keeper
+    entry.async_on_unload(
+        bluetooth.async_register_callback(
+            hass,
+            keeper.advertised,
+            {"service_data_uuid": SERVICE, "connectable": True},
+            bluetooth.BluetoothScanningMode.PASSIVE,
+        )
+    )
     entry.async_on_unload(async_track_time_interval(hass, keeper.tick, timedelta(seconds=30)))
     entry.async_create_background_task(hass, keeper.tick(), "Matter Keeper initial check")
     return True
@@ -111,7 +119,7 @@ async def async_unload_entry(hass, entry):
     keeper = entry.runtime_data
     if keeper.lock.locked() or keeper.busy:
         return False
-    keeper.closed = True
+    keeper.close()
     hass.data.pop(DOMAIN, None)
     frontend.async_remove_panel(hass, SLUG)
     return True

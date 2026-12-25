@@ -86,6 +86,74 @@ def test_local_decoder_and_panel(tmp_path, width):
         browser.close()
 
 
+@pytest.mark.parametrize("width", [375, 1080])
+def test_automatic_updates_keep_details_focus_and_forms(width):
+    from tools.preview import render_panel
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("CHROME_PATH"))
+        page = render_panel(browser, width)
+        page.clock.install()
+        page.locator("summary").last.click()
+        page.locator("summary").last.focus()
+        page.evaluate("""() => {
+          window.keeper = document.querySelector("matter-keeper-panel");
+          window.live = structuredClone(keeper.data);
+          window.reads = 0;
+          window.hiddenTest = false;
+          Object.defineProperty(document, 'hidden', {get: () => hiddenTest});
+          keeper.hass = {callApi: async () => {
+            ++reads;
+            if (window.fail) throw new Error();
+            return structuredClone(live);
+          }};
+          Object.assign(live.saved[2], {state:"Conflicting signal", conflict:"multiple"});
+          window.dispatchEvent(new Event('online'));
+        }""")
+        expect(page.get_by_text("Several Bluetooth addresses", exact=False)).to_be_visible()
+        page.evaluate("""() => {
+          Object.assign(live.saved[2], {state:"Pairing", tries:1, updated:100});
+          Object.assign(live.saved[1], {state:"Ready", queue:1, rssi:-84});
+          live.now=105;
+        }""")
+        page.clock.run_for(2100)
+        expect(page.locator(".status").last).to_have_text("Pairing · 5 s")
+        expect(page.get_by_text("Queued · #1")).to_be_visible()
+        expect(page.locator("summary").last).to_be_focused()
+        expect(page.get_by_text("Attempt 1 of 3.", exact=False)).to_be_visible()
+        assert page.locator("main").evaluate("e => e.scrollWidth <= e.clientWidth")
+        page.evaluate("window.fail = true")
+        page.clock.run_for(2100)
+        expect(page.locator(".stale")).to_be_visible()
+        expect(page.locator("details[open]")).to_have_count(1)
+        page.evaluate("""() => {
+          window.fail=false;
+          window.hiddenTest=true;
+          document.dispatchEvent(new Event('visibilitychange'));
+          live.saved[2].state="Online";
+        }""")
+        before = page.evaluate("reads")
+        page.clock.run_for(20000)
+        assert page.evaluate("reads") == before
+        page.evaluate("hiddenTest=false; document.dispatchEvent(new Event('visibilitychange'))")
+        expect(page.locator(".status").last).to_have_text("Online")
+        expect(page.locator(".stale")).to_have_count(0)
+        page.get_by_role("button", name="Add device").click()
+        name = page.get_by_label("Device name")
+        name.fill("Keep my input")
+        before = page.evaluate("reads")
+        page.clock.run_for(20000)
+        expect(name).to_have_value("Keep my input")
+        assert page.evaluate("reads") == before
+        page.keyboard.press("Escape")
+        expect(page.locator("dialog")).to_be_hidden()
+        page.evaluate("keeper.remove(); window.dispatchEvent(new Event('online'))")
+        before = page.evaluate("reads")
+        page.clock.run_for(20000)
+        assert page.evaluate("reads") == before
+        browser.close()
+
+
 def test_small_qr_in_large_photo_without_native_detector(tmp_path):
     label = tmp_path / "label.png"
     photo = tmp_path / "photo.png"

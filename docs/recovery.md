@@ -6,7 +6,9 @@ If a bulb has already reset, leave its original node in Matter. Power the bulb a
 
 ## Pairing rules
 
-Every 30 seconds, the integration checks for recent Bluetooth advertisements. An eligible device must have one matching Bluetooth address, a matching manufacturer, product and full discriminator, and a saved QR code. A second record using the same discriminator is rejected. An offline state alone never initiates recovery. Recovery also requires the prior Matter node to still exist, be offline and have the expected product. Leave that node in place.
+Matter Keeper listens for Bluetooth setup advertisements through Home Assistant. It groups incoming signals into a short check, normally within two seconds, and runs a fallback check every 30 seconds. A new signal triggers a fresh check of all recent addresses. An eligible device must have one matching Bluetooth address, a matching manufacturer, product and full discriminator, and a saved QR code. A second record using the same discriminator is rejected. An offline state alone never initiates recovery. Recovery also requires the prior Matter node to still exist, be offline and have the expected product. Leave that node in place.
+
+Ready devices queue in order of their last update. The controller handles one at a time with at least 30 seconds between starts. After an attempt finishes, Keeper checks again in about two seconds to apply settings and process the next eligible device. If a signal disappears, the original reconnects or a second address appears, the queue can change. Devices in a signal conflict are checked again every few seconds while the controller is idle. No one needs to keep the panel open.
 
 Only one attempt runs at once. Each attempt is recorded before commissioning. Ordinary failures back off for three and six minutes, then stop after the third failure. Timeouts or interruptions stop for manual review. Check **Settings → Connectivity → Matter** for a partially paired device before allowing another attempt. The app asks the controller to verify the QR during commissioning. A Bluetooth match is a discovery filter and does not authenticate a device.
 

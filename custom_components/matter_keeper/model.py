@@ -4,6 +4,7 @@ import base64
 import time
 import uuid
 from dataclasses import dataclass, field
+from functools import cached_property
 
 ALPHABET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ-."
 SERVICE = "0000fff6-0000-1000-8000-00805f9b34fb"
@@ -67,7 +68,7 @@ def parse_qr(text):
     return vendor, product, (head >> 45) & 4095
 
 
-def scan(infos, now):
+def scan(infos, now, strengths=None):
     """Keep distinct Bluetooth addresses. Never merge ambiguous devices."""
     seen = {}
     for info in infos:
@@ -86,6 +87,9 @@ def scan(infos, now):
             disc,
         )
         seen.setdefault(disc, {})[info.address] = identity
+        power = getattr(info, "rssi", None)
+        if strengths is not None and isinstance(power, int) and -127 <= power < 0:
+            strengths[disc, info.address] = power
     return seen
 
 
@@ -112,8 +116,9 @@ class Record:
     light_issue: bool = False
     unplaced: bool = False
 
-    @property
+    @cached_property
     def key(self):
+        # A saved label never changes. Keep only the public matching fields here.
         return parse_qr(self.qr)
 
     def state(self, nodes, seen, now):

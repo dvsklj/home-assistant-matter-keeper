@@ -70,9 +70,9 @@ Already know which label goes where? Choose **Scan QR** beside that position ins
 
 ## After a factory reset
 
-**Keep the original entry in Matter.** Power the device and put it in pairing mode. Matter Keeper checks Bluetooth every 30 seconds. Recovery starts only when the original is offline and a matching setup signal appears. A network outage alone won’t trigger pairing.
+**Keep the original entry in Matter.** Power the device and put it in pairing mode. Matter Keeper listens for Bluetooth setup signals and checks again every 30 seconds as a fallback. Recovery starts only when the original is offline and a matching setup signal appears. A network outage alone won’t trigger pairing.
 
-Check **Saved devices** for progress. If an attempt times out, look for a new device in Matter before retrying. After recovery, check your light groups and any automations that use device IDs or secondary entities. [How recovery works](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/recovery.md)
+**Saved devices** updates automatically. Follow the queue and elapsed pairing time or open **Manage device** for signal details and the last attempt’s duration. If an attempt times out, look for a new device in Matter before retrying. After recovery, check your light groups and any automations that use device IDs or secondary entities. [How recovery works](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/recovery.md)
 
 ## Compatibility and privacy
 
