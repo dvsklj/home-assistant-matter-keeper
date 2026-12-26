@@ -6,107 +6,193 @@ const el = (tag, text, cls) => {
   if (cls) e.className = cls;
   return e;
 };
-const button = (text, handler, cls) => {
+const button = (text, handler, cls, symbol) => {
   const b = el("button", text, cls);
+  if (symbol) b.prepend(icon(symbol));
   b.type = "button";
   b.onclick = handler;
   return b;
+};
+// Fixed local artwork. The panel also works outside the HA frontend in the preview.
+const paths = {
+  scan: "M3 8V4a1 1 0 0 1 1-1h4m8 0h4a1 1 0 0 1 1 1v4m0 8v4a1 1 0 0 1-1 1h-4M8 21H4a1 1 0 0 1-1-1v-4M7 7h3v3H7zM14 7h3v3h-3zM7 14h3v3H7zM14 14v3h3",
+  add: "M5 12h14M12 5v14",
+  help: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0M9 9a3 3 0 1 1 4.5 2.6C12.5 12.2 12 13 12 14m0 3h.01",
+  pause: "M8 5v14M16 5v14",
+  resume: "M6 4l13 8-13 8z",
+  bluetooth: "M5 6l14 11-7 5V2l7 5L5 18",
+  wifi: "M2 8a16 16 0 0 1 20 0M5.5 12a11 11 0 0 1 13 0M9 16a5 5 0 0 1 6 0M12 19h.01",
+  bulb: "M9 17c0-3-4-4-4-8a7 7 0 0 1 14 0c0 4-4 5-4 8zM10 21h4",
+  check: "M4 12l5 5L20 6",
+  photo:
+    "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2M3 17l5-5 4 4 4-5 5 5M15 8h.1",
+  down: "M6 9l6 6 6-6",
+};
+const icon = (name) => {
+  const shape = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const path = document.createElementNS(shape.namespaceURI, "path");
+  shape.setAttribute("viewBox", "0 0 24 24");
+  shape.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", paths[name]);
+  shape.append(path);
+  return shape;
 };
 const styles = `
 :host{
   --page:var(--primary-background-color,#f3f6f6);
   --paper:var(--card-background-color,#fcfefe);
   --ink:var(--primary-text-color,#182c2a);
-  --muted:color-mix(in srgb,var(--ink) 76%,var(--paper));
-  --line:color-mix(in srgb,var(--ink) 17%,var(--paper));
+  --muted:color-mix(in srgb,var(--ink) 74%,var(--paper));
+  --line:color-mix(in srgb,var(--ink) 16%,var(--paper));
   --accent:#087360;
   --good:color-mix(in srgb,#00a980 42%,var(--ink));
-  --warn:color-mix(in srgb,#e88400 45%,var(--ink));
+  --warn:color-mix(in srgb,#e88400 42%,var(--ink));
   --bad:color-mix(in srgb,#e02937 62%,var(--ink));
   --soft:color-mix(in srgb,#10b992 8%,var(--paper));
+  --tint:color-mix(in srgb,var(--ink) 4%,var(--paper));
+  --gutter:clamp(14px,2.4cqw,20px);
   display:block;height:100%;overflow:auto;background:var(--page);color:var(--ink);
   font:15px/1.5 var(--ha-font-family-body,"Avenir Next","Segoe UI",sans-serif);
   container-type:inline-size;
 }
 *{box-sizing:border-box}
-main{width:min(920px,100%);margin:auto;padding:calc(20px + env(safe-area-inset-top,0px)) 16px calc(64px + env(safe-area-inset-bottom,0px))}
-header,.row,.actions,.strip,.toolbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+main{width:min(920px,100%);margin:auto;padding:calc(20px + env(safe-area-inset-top,0px)) 16px calc(48px + env(safe-area-inset-bottom,0px));overflow-wrap:anywhere}
+header,.row,.actions,.strip,.status,.strip span,.activity,.heading,.subhead{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 h1,h2,h3,p{margin:0;text-wrap:pretty}
-h1{font-size:clamp(22px,4cqw,30px);letter-spacing:-.7px;font-weight:650;line-height:1.2}
-h2{font-size:19px;letter-spacing:-.25px;margin:28px 0 12px}
+h1{font-size:clamp(23px,4cqw,30px);letter-spacing:-.7px;font-weight:650;line-height:1.2}
+h2{font-size:19px;letter-spacing:-.3px;margin:26px 0 10px}
 h3{margin:16px 0 8px;font-size:15px}
-p,.muted{color:var(--muted);font-size:14px}
-.lead{flex:1;min-width:132px;overflow-wrap:anywhere}
-button,select,input{font:inherit;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--paper);color:inherit;min-height:44px}
-button{cursor:pointer;font-size:14px;font-weight:600;touch-action:manipulation;overflow-wrap:anywhere}
-button:disabled{opacity:.55;cursor:default}
-button:not(:disabled):hover{border-color:var(--good);box-shadow:inset 0 0 0 1px var(--good)}
+p,.muted,.subhead,.meta{color:var(--muted);font-size:14px}
+.lead{flex:1;min-width:0}
+svg{display:block;width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+button,select,input{font:inherit;border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--paper);color:inherit;min-height:44px;min-width:0}
+button{display:inline-flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;font-size:14px;font-weight:600;touch-action:manipulation;overflow-wrap:anywhere}
+button:disabled{opacity:.65;cursor:default}
+.primary:disabled{opacity:1;background:color-mix(in srgb,var(--ink) 10%,var(--paper));border-color:transparent;color:var(--muted)}
 button:not(:disabled):active{opacity:.78}
 :focus-visible{outline:3px solid var(--good);outline-offset:2px}
 .primary{color:#f7fffc;background:var(--accent);border-color:var(--accent)}
-.menu,.help{background:transparent;border-color:transparent;padding:8px;min-width:44px}
-.menu{font-size:19px;margin-inline-start:-8px}
-header{gap:8px}
-header .lead{min-width:0}
-header .lead p{margin-top:4px}
-.actions{gap:8px}
-header .actions{width:100%;flex-wrap:nowrap}
-header .actions button{flex-grow:1;padding:8px}
-header .lead p{font-variant-numeric:tabular-nums}
-header .actions .primary{flex-grow:2}
-.strip{gap:6px 16px;margin-top:16px;border-block:1px solid var(--line);padding:12px 0;color:var(--muted);font-size:14px}
-.good,.status::before{color:var(--good)}
-.strip .good::before,.status::before{content:"";display:inline-block;width:8px;height:8px;margin-right:7px;border-radius:50%;background:currentColor;vertical-align:1px}
+.primary svg,.scans svg{width:20px;height:20px}
+.help,.pause{background:transparent;border-color:transparent;padding-inline:8px;min-width:44px;color:var(--muted)}
+.pause svg{stroke-width:2.5}
+header,.actions{gap:8px}
+header .lead{min-width:min(160px,100%)}
+.subhead{gap:6px;margin-top:3px}
+.subhead::before,.status::before{content:"";width:8px;height:8px;flex:none;border-radius:50%;background:var(--good)}
+.subhead.idle::before{background:var(--warn)}
+header .actions{width:100%;display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.strip{gap:8px 18px;margin-top:16px;border-block:1px solid var(--line);padding:12px 0;color:var(--muted);font-size:14px;font-variant-numeric:tabular-nums}
+.strip span{gap:6px;flex-wrap:nowrap}
+.strip svg{width:16px;height:16px}
+.good{color:var(--good)}
+.connections,.observations{display:flex;flex-wrap:wrap;gap:6px 16px}
+.observations{margin-inline-start:auto}
+.heading{gap:9px}
+.count{font-size:15px;font-weight:500;letter-spacing:normal;color:var(--muted);font-variant-numeric:tabular-nums}
 .list{border:1px solid var(--line);border-radius:14px;background:var(--paper)}
-.row{padding:12px 14px;gap:8px 12px}
-.row+.row{border-top:1px solid var(--line)}
-.row b{font-size:16px;font-weight:600}
-.row .lead p{margin-top:2px}
-.status{font-size:14px;font-weight:600;color:var(--good);overflow-wrap:anywhere}
-.waiting,.waiting::before{color:var(--muted)}
-.attention,.attention::before{color:var(--warn)}
-.warn{color:var(--warn);background:color-mix(in srgb,#df8100 10%,var(--paper));padding:10px 12px;border-radius:8px;font-size:14px;margin:12px 0}
-details{width:100%}
-summary{cursor:pointer;font-size:14px;color:var(--muted);padding:11px 0;min-height:44px}
-details .actions{margin:12px 0}
-details p{overflow-wrap:anywhere}
-.row:has(details){padding-bottom:4px;row-gap:0}
-.setup{margin-top:20px;background:var(--soft);border:1px solid var(--line);border-radius:14px;padding-block:16px}
-.setup p{margin-top:4px}
-.setup .lead{min-width:min(100%,240px)}
-.setup button{flex:1 0 auto}
-.setup .progress{color:var(--good);font-weight:600;margin-top:8px}
-dialog{background:var(--paper);color:inherit;border:1px solid var(--line);border-radius:18px;width:min(470px,94vw);max-width:96vw;padding:18px;max-height:90dvh;overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
+.row{padding:12px var(--gutter);gap:10px 16px}
+.list>.row+.row,.list>details+details{border-top:1px solid var(--line)}
+.row b,summary b,.activity b{font-size:16px;font-weight:600;line-height:1.35}
+.row .lead p{margin-top:3px}
+.positions h3{margin:0;padding:10px var(--gutter);background:var(--tint);color:var(--muted);font-size:14px;font-weight:600;border-block:1px solid var(--line)}
+.positions h3:first-child{border-top:0;border-radius:13px 13px 0 0}
+.slots{display:grid;grid-template-columns:minmax(0,1fr)}
+.slots .row+.row{border-top:1px solid var(--line)}
+.slots button,.available button{color:var(--good)}
+details{min-width:0}
+details:first-child,details:first-child summary{border-start-start-radius:13px;border-start-end-radius:13px}
+details:last-child,details:last-child:not([open]) summary{border-end-start-radius:13px;border-end-end-radius:13px}
+summary{display:grid;grid-template-columns:minmax(0,1fr) auto 18px;grid-template-areas:"name status arrow" "meta status arrow";align-items:center;gap:3px 16px;cursor:pointer;list-style:none;padding:14px var(--gutter);touch-action:manipulation}
+summary::-webkit-details-marker{display:none}
+summary b{grid-area:name}
+.meta{grid-area:meta}
+summary svg{grid-area:arrow;color:var(--muted)}
+details[open] summary svg{transform:rotate(180deg)}
+details[open]{background:var(--tint)}
+.details{padding:0 var(--gutter) 16px}
+.details p{max-width:70ch;overflow-wrap:anywhere}
+.details p+p{margin-top:6px}
+.details .actions{margin-top:14px}
+.danger{color:var(--bad);margin-inline-start:auto}
+.status{grid-area:status;gap:7px;flex-wrap:nowrap;font-size:14px;font-weight:600;color:var(--good);font-variant-numeric:tabular-nums}
+.status::before{background:currentColor}
+.waiting{color:var(--muted);font-weight:500}
+.attention{color:var(--warn)}
+.attention::before{border-radius:2px;transform:rotate(45deg)}
+.waiting::before{background:transparent;box-shadow:inset 0 0 0 1.5px currentColor}
+.warn,.success{color:var(--warn);background:color-mix(in srgb,#df8100 10%,var(--paper));padding:10px 12px;border-radius:10px;font-size:14px;margin:12px 0}
+.success{display:flex;align-items:center;gap:8px;color:var(--good);background:var(--soft)}
+.activity,.setup{margin-top:18px;background:var(--soft);border:1px solid color-mix(in srgb,var(--good) 23%,var(--paper));border-radius:14px;padding:16px var(--gutter)}
+.setup>.lead{min-width:min(100%,210px)}
+.setup .lead>b{font-size:17px}
+.setup p,.activity p{margin-top:4px}
+.setup .primary{flex:none}
+.setup>svg{width:25px;height:25px;color:var(--good)}
+.activity{gap:8px 16px}
+.activity .lead{min-width:130px}
+.activity b,.elapsed{color:var(--good)}
+.elapsed{font-variant-numeric:tabular-nums;font-weight:600}
+dialog{background:var(--paper);color:inherit;border:1px solid var(--line);border-radius:18px;width:min(470px,calc(100% - 24px));max-width:100%;padding:20px;max-height:92dvh;overflow:auto;overflow-wrap:anywhere;overscroll-behavior:contain}
 dialog::backdrop{background:#10232999}
 dialog h2{margin:0 0 8px;font-size:22px}
-form h2{margin:0}
+form h2{margin:0;outline:none}
 dialog>.actions{margin-top:20px}
 dialog .actions button{flex-grow:1}
 .places,.scans{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
-.places button{padding:10px 6px}
-form{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
-label{display:grid;gap:4px;font-size:14px;font-weight:550}
+.places button,.scans button{padding:10px 6px}
+.scans button{min-height:54px;color:var(--good);background:var(--soft)}
+form{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+form .warn,form .success{margin:0}
+label{display:grid;gap:5px;font-size:14px;font-weight:600}
 input,select{width:100%;min-width:0;font-size:16px;font-weight:400}
-input[type=checkbox]{width:20px;height:20px;min-height:20px;accent-color:var(--accent);flex-shrink:0}
+input[type=checkbox]{width:20px;height:20px;min-height:20px;accent-color:var(--accent);flex-shrink:0;margin:0}
 .preview,video{display:block;max-width:100%;max-height:38dvh;margin:auto;border-radius:8px}
 .preview{cursor:crosshair;touch-action:manipulation}
 video{width:min(100%,36dvh);aspect-ratio:1;object-fit:cover}
-.check{display:flex;align-items:center;gap:8px;min-height:44px}
-[hidden]{display:none!important}.danger{color:var(--bad)}
+.check{display:flex;align-items:center;gap:10px;min-height:44px;font-weight:500}
+[hidden]{display:none!important}
+@container (max-width:700px){
+  .strip{gap:6px 12px}
+  .strip{justify-content:space-between}
+  .observations{margin-inline-start:0}
+  .details .danger{margin-inline-start:0}
+}
+@container (max-width:540px){
+  .strip{gap:7px;padding-block:10px}
+  .connections,.observations{width:100%;justify-content:space-between;column-gap:8px}
+  summary{grid-template-areas:"name status arrow" "meta meta arrow";gap:5px 9px;grid-template-columns:minmax(0,1fr) fit-content(47%) 16px}
+  .setup>svg{display:none}
+  .setup .primary{width:100%}
+  .details .actions button{flex:auto}
+  .scans button{flex-direction:column;gap:4px}
+}
+@container (max-width:380px){.connections svg{display:none}}
+@container (max-width:365px){
+  .help,.pause{padding-inline:4px}
+  .pause svg,.help svg{display:none}
+  header .actions button{padding-inline:4px}
+  summary{grid-template-areas:"name arrow" "meta arrow" "status arrow";grid-template-columns:minmax(0,1fr) 18px}
+  dialog{padding:16px}
+}
 @container (min-width:620px){
   main{padding-inline:28px;padding-top:32px}
-  .row{padding-inline:20px;padding-block:16px}
-  .setup button{flex:none}
-  header .actions{width:auto}
-  header .actions button{padding:10px 14px}
-  .row:has(details){display:grid;grid-template-columns:minmax(0,1fr) auto 148px;align-items:start;gap:4px 24px;padding-bottom:12px}
-  .row .status{padding-block:11px}
-  .row details[open]{grid-column:1/-1}
-  .row:has(details[open]) .status{grid-column:2/-1}
+  .slots{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .slots .row:nth-child(2){border-top:0}
+  .slots .row:nth-child(even){border-inline-start:1px solid var(--line)}
+  .slots .row:last-child:nth-child(odd){grid-column:1/-1}
   dialog{padding:24px}
+}
+@container (min-width:720px){
+  header .actions{width:auto;display:flex}
+  header .actions button{padding-inline:14px}
+}
+@media (hover:hover){
+  button:not(:disabled):hover{border-color:var(--good);box-shadow:inset 0 0 0 1px var(--good)}
+  summary:hover{background:var(--tint)}
 }
 @media (prefers-reduced-motion:no-preference){
   button{transition:opacity 150ms,border-color 150ms}
+  summary svg{transition:transform 180ms ease-out}
 }
 `;
 class Keeper extends HTMLElement {
@@ -182,7 +268,9 @@ class Keeper extends HTMLElement {
         : "Waiting for first scan";
       for (const clock of this.main.querySelectorAll("[data-start]")) {
         const seconds = Math.max(0, Math.floor((now || Date.now() / 1000) - clock.dataset.start));
-        clock.textContent = "Pairing · " + seconds + " s";
+        clock.textContent = clock.classList.contains("elapsed")
+          ? seconds + " s elapsed"
+          : "Pairing · " + seconds + " s";
       }
     } catch (err) {
       if (seq !== this.seq || this.dialog.open) return;
@@ -266,74 +354,92 @@ class Keeper extends HTMLElement {
     this.data = data;
     const m = this.main;
     const top = this.scrollTop;
-    const open = new Set(
-      [...m.querySelectorAll("details[open]")].map((e) => e.parentNode.dataset.key),
-    );
+    const open = new Set([...m.querySelectorAll("details[open]")].map((e) => e.dataset.key));
     const focus = this.shadowRoot.activeElement;
     const scope = focus?.closest("[data-key]")?.dataset.key;
     m.replaceChildren();
     const header = el("header"),
       lead = el("div", undefined, "lead"),
       actions = el("div", undefined, "actions");
-    const menu = button("☰", () =>
-      this.dispatchEvent(new CustomEvent("hass-toggle-menu", { bubbles: true, composed: true })),
-    );
-    menu.className = "menu";
-    menu.setAttribute("aria-label", "Toggle sidebar");
+    const pairing = data.saved.find((row) => row.state === "Pairing");
+    const unavailable = !data.bluetooth || !(data.wifi || data.thread) || Boolean(data.issue);
     lead.append(
       el("h1", "Matter Keeper"),
-      el("p", data.paused ? "Automatic pairing paused" : "Listening for Matter devices"),
-    );
-    actions.append(
-      button(data.paused ? "Resume" : "Pause", () =>
-        this.save({ action: "pause", value: !data.paused }),
+      el(
+        "p",
+        data.paused
+          ? "Automatic pairing paused"
+          : unavailable
+            ? "Check pairing setup"
+            : "Listening for devices",
+        data.paused || unavailable ? "subhead idle" : "subhead",
       ),
-      button("Add device", () => this.enroll()),
-      button("Scan codes", () => this.enroll(null, true), "primary"),
+    );
+    const pause = button(
+      data.paused ? "Resume" : "Pause",
+      () => this.save({ action: "pause", value: !data.paused }),
+      "pause",
+      data.paused ? "resume" : "pause",
+    );
+    pause.disabled = Boolean(pairing);
+    if (pairing) pause.title = "Available after this pairing attempt";
+    actions.append(
+      button("Add device", () => this.enroll(), "", "add"),
+      button("Scan codes", () => this.enroll(null, true), "primary", "scan"),
     );
     header.append(
-      menu,
       lead,
-      button("Help", () => this.help(), "help"),
+      button("Help", () => this.help(), "help", "help"),
+      pause,
       actions,
     );
     m.append(header);
+
     const strip = el("div", undefined, "strip");
-    for (const [label, ready, off] of [
-      ["Bluetooth", data.bluetooth, "off"],
-      ["Wi-Fi", data.wifi, "missing"],
+    const connections = el("div", undefined, "connections");
+    const observations = el("div", undefined, "observations");
+    for (const [label, ready, off, symbol] of [
+      ["Bluetooth", data.bluetooth, "off", "bluetooth"],
+      ["Wi-Fi", data.wifi, "missing", "wifi"],
       ["Thread", data.thread, "unset"],
     ]) {
-      strip.append(
-        el(
-          "span",
-          label + " " + (ready ? (label === "Bluetooth" ? "ready" : "saved") : off),
-          ready ? "good" : "",
-        ),
+      const connection = el(
+        "span",
+        label + " " + (ready ? (label === "Bluetooth" ? "ready" : "saved") : off),
+        ready ? "good" : "",
       );
+      if (symbol) connection.prepend(icon(symbol));
+      connections.append(connection);
     }
     this.checked = el("span");
-    strip.append(
+    observations.append(
       el("span", data.signals === 1 ? "1 pairing signal" : data.signals + " pairing signals"),
       this.checked,
     );
+    strip.append(connections, observations);
     m.append(strip);
-    const pairing = data.saved.find((row) => row.state === "Pairing");
     const queued = data.saved.filter((row) => row.queue);
     if (pairing || queued.length) {
       const first = queued.find((row) => row.queue === 1);
-      const activity = el(
-        "p",
-        [
-          pairing && "Pairing " + pairing.name,
-          first && "Up next — " + first.name,
-          queued.length > 1 && queued.length + " queued",
-        ]
-          .filter(Boolean)
-          .join(" · "),
-        "row setup",
-      );
-      activity.setAttribute("role", "status");
+      const activity = el("div", undefined, "activity");
+      const message = el("div", undefined, "lead");
+      message.setAttribute("role", "status");
+      message.append(el("b", pairing ? "Pairing " + pairing.name : "Waiting to pair"));
+      if (first)
+        message.append(
+          el(
+            "p",
+            "Up next · " +
+              first.name +
+              (queued.length > 1 ? " · " + queued.length + " queued" : ""),
+          ),
+        );
+      activity.append(message);
+      if (pairing?.updated) {
+        const elapsed = el("span", undefined, "elapsed");
+        elapsed.dataset.start = pairing.updated;
+        activity.append(elapsed);
+      }
       m.append(activity);
     }
     if (data.issue) m.append(el("div", data.issue, "warn"));
@@ -354,43 +460,41 @@ class Keeper extends HTMLElement {
       intro.append(copy);
       m.append(intro);
     }
+    const heading = (title, count) => {
+      const h = el("h2", title, "heading");
+      h.append(el("span", "(" + count + ")", "count"));
+      m.append(h);
+    };
     const group = (title, rows, saved) => {
-      m.append(el("h2", title + " · " + rows.length));
+      if (!rows.length) return;
+      heading(title, rows.length);
       const list = el("div", undefined, "list");
-      if (!rows.length)
-        list.append(
-          el(
-            "p",
-            "Use Add device for a new bulb or save the original QR code beside a paired device.",
-            "row",
-          ),
-        );
       for (const row of rows) {
-        const line = el("div", undefined, "row"),
-          caption = el("div", undefined, "lead");
+        const line = el(saved ? "details" : "div", undefined, saved ? "" : "row available");
         line.dataset.key = saved ? row.id : "node-" + row.node;
-        caption.append(
-          el("b", row.name),
-          el(
-            "p",
-            [
-              data.areas[row.area],
-              row.node ? "Node " + row.node : row.auto ? "Match on pairing" : "New device",
-              saved
-                ? row.recovery
-                  ? "Recovery on"
-                  : "Recovery off"
-                : row.online
-                  ? "Online"
-                  : "Offline",
-            ]
-              .filter(Boolean)
-              .join(" · "),
-          ),
-        );
-        line.append(caption);
-        if (!saved) line.append(button("Save QR", () => this.enroll(row)));
-        else {
+        const name = el("b", row.name);
+        const metadata = [
+          data.areas[row.area],
+          row.node ? "Node " + row.node : row.auto ? "Match on pairing" : "New device",
+          saved
+            ? row.recovery
+              ? "Recovery on"
+              : "Recovery off"
+            : row.online
+              ? "Online"
+              : "Offline",
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        if (!saved) {
+          const caption = el("div", undefined, "lead");
+          caption.append(name, el("p", metadata));
+          const save = button("Save QR", () => this.enroll(row));
+          save.setAttribute("aria-label", "Save QR for " + row.name + ", node " + row.node);
+          save.disabled = Boolean(pairing);
+          if (pairing) save.title = "Available after this pairing attempt";
+          line.append(caption, save);
+        } else {
           const attention =
             row.light_issue ||
             row.state.startsWith("Check") ||
@@ -402,20 +506,25 @@ class Keeper extends HTMLElement {
               ? "Applying settings"
               : row.queue
                 ? "Queued · #" + row.queue
-                : row.state;
+                : row.state === "Online" && row.ready_to_place && row.positions?.length
+                  ? "Ready to place"
+                  : row.state;
           const status = el(
             "span",
             state,
-            attention ? "status attention" : state === "Online" ? "status" : "status waiting",
+            attention
+              ? "status attention"
+              : ["Online", "Ready to place"].includes(state)
+                ? "status"
+                : "status waiting",
           );
           if (state === "Pairing" && row.updated) status.dataset.start = row.updated;
-          line.append(status);
-          const extra = el("details"),
+          const summary = el("summary");
+          summary.append(name, el("span", metadata, "meta"), status, icon("down"));
+          line.open = open.has(line.dataset.key);
+          line.append(summary);
+          const extra = el("div", undefined, "details"),
             act = el("div", undefined, "actions");
-          const summary = el("summary", "Manage device");
-          extra.open = open.has(line.dataset.key);
-          summary.setAttribute("aria-label", "Manage device " + row.name);
-          extra.append(summary);
           if (row.state === "Conflicting signal")
             extra.append(
               el(
@@ -512,6 +621,10 @@ class Keeper extends HTMLElement {
               "danger",
             ),
           );
+          if (pairing) {
+            for (const control of act.children) control.disabled = true;
+            extra.append(el("p", "Device controls are available after this pairing attempt."));
+          }
           extra.append(act);
           line.append(extra);
         }
@@ -522,46 +635,44 @@ class Keeper extends HTMLElement {
     if (data.positions?.length) {
       const banner = el("div", undefined, "row setup"),
         info = el("div", undefined, "lead");
-      const queued = data.saved.filter((r) => r.auto).length;
-      const pending = data.saved.filter((r) => r.positions?.length);
-      const ready = pending.filter((r) => r.ready_to_place).length;
+      const ready = data.saved.filter((r) => r.positions?.length && r.ready_to_place).length;
       info.append(
-        el("b", "Place your lights"),
+        el(
+          "b",
+          ready
+            ? ready === 1
+              ? "1 light ready to place"
+              : ready + " lights ready to place"
+            : "Place your lights",
+        ),
         el(
           "p",
           ready
-            ? "Watch for two blinks, then select the position. The next bulb blinks automatically."
-            : "Use Scan codes in any order. Once a bulb pairs, blink it to choose its position. You can also scan by position below.",
+            ? "Watch for two blinks, then choose the light’s position."
+            : "Scan labels in any order, then assign each light when it blinks. Or scan by position below.",
         ),
       );
-      if (queued || pending.length)
-        info.append(
-          el(
-            "p",
-            ready + " ready · " + queued + " queued · " + (pending.length - ready) + " waiting",
-            "progress",
-          ),
-        );
       const guide = button("Blink & assign", () => this.placement(), "primary");
       guide.disabled = !ready;
-      banner.append(info, guide);
+      banner.append(icon("bulb"), info, guide);
       m.append(banner);
-      m.append(el("h2", "Ready to scan · " + data.positions.length));
+      heading("Ready to scan", data.positions.length);
+      const plan = el("div", undefined, "list positions");
       for (const row of new Set(data.positions.map((p) => p.row))) {
-        const list = el("div", undefined, "list");
-        m.append(el("h3", row), list);
+        const list = el("div", undefined, "slots");
+        plan.append(el("h3", row), list);
         for (const pos of data.positions.filter((p) => p.row === row)) {
           const line = el("div", undefined, "row"),
             caption = el("div", undefined, "lead");
           line.dataset.key = pos.slot;
           caption.append(el("b", pos.name), el("p", data.areas[pos.area]));
-          line.append(
-            caption,
-            button("Scan QR", () => this.enroll(pos)),
-          );
+          const scan = button("Scan QR", () => this.enroll(pos));
+          scan.setAttribute("aria-label", "Scan QR for " + pos.name + ", " + row);
+          line.append(caption, scan);
           list.append(line);
         }
       }
+      m.append(plan);
     }
     group("Saved devices", data.saved, true);
     if (data.available.length) group("Already in Matter", data.available, false);
@@ -571,7 +682,7 @@ class Keeper extends HTMLElement {
           (item) =>
             item.closest("[data-key]")?.dataset.key === scope &&
             item.tagName === focus.tagName &&
-            item.textContent === focus.textContent,
+            (item.tagName === "SUMMARY" || item.textContent === focus.textContent),
         )
         ?.focus({ preventScroll: true });
     this.scrollTop = top;
@@ -711,16 +822,15 @@ class Keeper extends HTMLElement {
       auto ? "Scan codes" : device ? "Save QR for " + device.name : "Add a Matter device",
     );
     heading.id = "dialog-title";
+    heading.tabIndex = -1;
+    heading.autofocus = true;
     f.append(heading);
-    const guidance = this.data.positions?.length
-      ? " Choose Done, then Blink & assign to place new lights once paired."
-      : "";
+    const guidance = this.data.positions?.length ? " Tap Done after the last label." : "";
     f.append(
       el(
         "p",
         auto
-          ? "Scan one label at a time in any order. Saving starts pairing when the device is ready." +
-              guidance
+          ? "Scan labels in any order. Save each one to start pairing." + guidance
           : device?.slot
             ? device.row +
               " · " +
@@ -750,7 +860,7 @@ class Keeper extends HTMLElement {
     name.parentElement.hidden = auto;
     name.maxLength = 100;
     name.value = device?.name || "";
-    const area = field(auto ? "Room for new devices only" : "Room", el("select"));
+    const area = field(auto ? "Room for new devices" : "Room", el("select"));
     area.append(new Option("No room", ""));
     for (const [id, title] of Object.entries(this.data.areas)) area.append(new Option(title, id));
     area.value = device?.area || "";
@@ -774,12 +884,15 @@ class Keeper extends HTMLElement {
     camera.setAttribute("capture", "environment");
     camera.hidden = true;
     const live = window.isSecureContext && navigator.mediaDevices?.getUserMedia;
-    const start = button(live ? "Scan live" : "Take photo", () =>
-      live ? startStream() : camera.click(),
+    const start = button(
+      live ? "Scan live" : "Take photo",
+      () => (live ? startStream() : camera.click()),
+      "",
+      "scan",
     );
     scans.append(
       start,
-      button("Choose photo", () => photo.click()),
+      button("Choose photo", () => photo.click(), "", "photo"),
     );
     f.append(scans, photo, camera, video, preview);
     const qr = field("Or paste the full MT: code", el("input"));
@@ -796,10 +909,7 @@ class Keeper extends HTMLElement {
     const label = el("label", undefined, "check");
     label.append(recovery, "Recover after a factory reset");
     f.append(label);
-    const feedback = (this.feedback = el(
-      "p",
-      "Photos stay on this device. Use one Matter label per photo.",
-    ));
+    const feedback = (this.feedback = el("p", "Photos stay on this device."));
     feedback.setAttribute("role", "status");
     f.append(feedback);
     const actions = el("div", undefined, "actions"),
@@ -809,6 +919,7 @@ class Keeper extends HTMLElement {
         "primary",
       );
     submit.type = "submit";
+    submit.disabled = true;
     actions.append(
       button(auto ? "Done" : "Cancel", () => this.dialog.close()),
       submit,
@@ -820,9 +931,10 @@ class Keeper extends HTMLElement {
       timer,
       count = 0;
     const active = (id) => version === id && this.dialog.open && f.isConnected;
-    const note = (msg, warn = false) => {
+    const note = (msg, tone = "") => {
       feedback.textContent = msg;
-      feedback.className = warn ? "warn" : "";
+      feedback.className = tone;
+      if (tone === "success") feedback.prepend(icon("check"));
     };
     const stop = () => {
       version++;
@@ -831,12 +943,12 @@ class Keeper extends HTMLElement {
       stream = null;
       video.srcObject = null;
       video.hidden = true;
-      start.textContent = live ? "Scan live" : "Take photo";
+      start.replaceChildren(icon("scan"), live ? "Scan live" : "Take photo");
       source?.close?.();
       source = null;
       preview.hidden = true;
       preview.width = preview.height = 0;
-      submit.disabled = false;
+      submit.disabled = !qr.value.trim();
     };
     const cleanup = () => {
       stop();
@@ -851,16 +963,19 @@ class Keeper extends HTMLElement {
     const success = (value) => {
       stop();
       qr.value = value;
+      submit.disabled = false;
       note(
         auto
           ? "Matter QR recognized. Save to queue this code."
           : device?.slot
             ? "Matter QR recognized. Check the position before saving."
             : "Matter QR recognized. Check the name and room.",
+        "success",
       );
     };
     const read = async (id, focus) => {
       submit.disabled = true;
+      preview.hidden = true;
       note("Reading QR photo…");
       try {
         const code = await photoCode(source, () => active(id), focus);
@@ -872,12 +987,12 @@ class Keeper extends HTMLElement {
         preview.height = Math.round(source.height * scale);
         preview.getContext("2d").drawImage(source, 0, 0, preview.width, preview.height);
         preview.hidden = false;
-        note(err.message || "Try another photo.", true);
-        submit.disabled = false;
+        note(err.message || "Try another photo.", "warn");
+        submit.disabled = !qr.value.trim();
       }
     };
     preview.onclick = (e) => {
-      if (!source || submit.disabled) return;
+      if (!source || preview.hidden) return;
       const rect = preview.getBoundingClientRect();
       read(++version, {
         x: (e.clientX - rect.left) / rect.width,
@@ -904,7 +1019,7 @@ class Keeper extends HTMLElement {
       } catch (err) {
         if (active(id)) {
           stop();
-          note(err.message, true);
+          note(err.message, "warn");
         }
       }
     };
@@ -945,7 +1060,7 @@ class Keeper extends HTMLElement {
               return;
             }
           } catch {
-            if (active(id)) note("Show only one label, or choose a photo.", true);
+            if (active(id)) note("Show only one label, or choose a photo.", "warn");
           }
           if (active(id)) timer = setTimeout(tick, 220);
         };
@@ -953,7 +1068,7 @@ class Keeper extends HTMLElement {
       } catch {
         if (active(id)) {
           stop();
-          note("Camera unavailable. Choose a photo or paste the full code.", true);
+          note("Camera unavailable. Choose a photo or paste the full code.", "warn");
         }
       }
     }
@@ -988,18 +1103,21 @@ class Keeper extends HTMLElement {
           await this.h.callApi("POST", "matter_keeper", body);
           if (active(id)) {
             qr.value = "";
-            note("Saved " + ++count + " this session. Scan the next label or choose Done.");
+            note(
+              "Saved " + ++count + " this session. Scan the next label or choose Done.",
+              "success",
+            );
           }
         } catch (err) {
           if (active(id))
-            note(err?.body?.error || "Could not save this code. Check your connection.", true);
+            note(err?.body?.error || "Could not save this code. Check your connection.", "warn");
         } finally {
           this.pending = false;
         }
       } else await this.save(body);
       if (active(id)) {
         for (const control of controls) control.disabled = false;
-        submit.disabled = false;
+        submit.disabled = !qr.value.trim();
       }
     };
     this.dialog.replaceChildren(f);

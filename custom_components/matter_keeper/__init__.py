@@ -98,7 +98,7 @@ async def async_setup_entry(hass, entry):
         sidebar_title="Matter Keeper",
         sidebar_icon="mdi:lightbulb-auto-outline",
         require_admin=True,
-        module_url=f"{ASSETS}/panel.js?v=1.5.0",
+        module_url=f"{ASSETS}/panel.js?v=1.5.1",
         config_panel_domain=DOMAIN,
     )
     hass.data[DOMAIN] = entry.runtime_data = keeper

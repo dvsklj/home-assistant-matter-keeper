@@ -20,7 +20,7 @@ The native QR reader, ZXing and jsQR all run locally. Photos are processed at mu
 
 ## Test changes
 
-Check scanning with synthetic images or the bundled test fixture. Avoid using a live home for automated tests. Run `python tools/preview.py` to refresh the Marketplace icons and documentation preview. Review the panel at phone and desktop widths with light and dark Home Assistant theme variables.
+Check scanning with synthetic images or the bundled test fixture. Avoid using a live home for automated tests. Run `python tools/preview.py` to refresh the desktop and phone screenshots. Pass `--icons` to regenerate the Marketplace icons as well. Review the panel at phone and desktop widths with light and dark Home Assistant theme variables.
 
 The tests use the pinned Home Assistant release, exercise its HTTP router and Marketplace archive reader, and simulate Matter Server. Before supporting another Core release, check the controller adapter, device identifiers, radio observations, registry changes and panel registration. Browser tests block external requests.
 

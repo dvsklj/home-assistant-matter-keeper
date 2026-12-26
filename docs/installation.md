@@ -22,7 +22,7 @@ Download a [tagged release](https://github.com/dvsklj/home-assistant-matter-keep
 
 ## Removal
 
-To stop future attempts temporarily, choose **Pause**. To stop tracking a single device, use **Manage device → Forget code**. The device remains on the Matter fabric.
+To stop future attempts temporarily, choose **Pause**. To stop tracking a single device, open its row in **Saved devices** and select **Forget code**. The device remains on the Matter fabric.
 
 To retire Matter Keeper, wait for pairing to finish. Forget any codes you no longer want retained. Remove the configuration entry under **Settings → Devices & services** and uninstall the package from Marketplace, or remove the manually installed integration directory. The separate `matter_keeper/` data directory remains. Only remove that directory when you no longer need its records. Check backups separately.
 

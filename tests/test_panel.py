@@ -244,6 +244,7 @@ def test_mixed_labels_local_reader_and_batch_queue(tmp_path):
         expect(page.get_by_text("Matter QR recognized.", exact=False)).to_be_visible()
         page.get_by_text("Save & scan next").click()
         expect(page.get_by_text("Saved 1 this session.", exact=False)).to_be_visible()
+        expect(page.get_by_role("button", name="Save & scan next")).to_be_disabled()
         assert page.evaluate("window.sent") == VECTOR and page.evaluate("window.auto")
         assert page.locator("input[type=password]").input_value() == ""
         assert ("example.test", "/reader.wasm") in seen
@@ -398,4 +399,72 @@ def test_responsive_help_and_management(width, dark):
         assert dialog.evaluate("e => e.scrollWidth <= e.clientWidth")
         page.keyboard.press("Escape")
         expect(dialog).to_have_count(0)
+        browser.close()
+
+
+@pytest.mark.parametrize("width", [320, 390, 768, 1024])
+def test_device_disclosure_and_navigation(width):
+    from tools.preview import render_panel
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("CHROME_PATH"))
+        page = render_panel(browser, width, dark=width == 768)
+        expect(page.get_by_role("button", name="Toggle sidebar")).to_have_count(0)
+        expect(page.locator("header button")).to_have_count(4)
+        expect(page.get_by_role("button", name="Scan QR for Window, North wall")).to_be_visible()
+        expect(page.get_by_text("1 light ready to place")).to_be_visible()
+        expect(page.get_by_text("Ready to place", exact=True)).to_be_visible()
+        summary = page.locator("summary").first
+        status = summary.locator(".status")
+        initial = status.bounding_box()
+        summary.get_by_text("Reading lamp").click()
+        expect(page.get_by_role("button", name="Pause device")).to_be_visible()
+        expect(page.get_by_role("button", name="Forget code")).to_be_visible()
+        assert status.bounding_box() == initial
+        summary.press("Space")
+        expect(page.locator("details[open]")).to_have_count(0)
+        summary.press("Enter")
+        expect(page.locator("details[open]")).to_have_count(1)
+        assert page.locator("main").evaluate("e => e.scrollWidth <= e.clientWidth")
+        assert page.locator("summary, main button:visible").evaluate_all(
+            "nodes => nodes.every(n => n.offsetHeight >= 44 && n.offsetWidth >= 44)"
+        )
+        browser.close()
+
+
+def test_long_names_empty_state_and_pairing_controls():
+    from tools.preview import render_panel
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=os.environ.get("CHROME_PATH"))
+        page = render_panel(browser, 375, queue=True)
+        expect(page.get_by_role("button", name="Pause", exact=True)).to_be_disabled()
+        expect(page.get_by_text("24 s elapsed")).to_be_visible()
+        expect(page.get_by_text("Up next · Ceiling light")).to_be_visible()
+        page.locator("summary").first.click()
+        expect(page.get_by_role("button", name="Forget code")).to_be_disabled()
+        page.evaluate("""async () => {
+          const panel = document.querySelector("matter-keeper-panel");
+          const data = structuredClone(panel.data);
+          data.saved[0].name = 'A'.repeat(100);
+          data.areas.study = 'B'.repeat(100);
+          data.saved[1].name = 'C'.repeat(100);
+          data.available = [{node:99, name:'Other light', online:true}];
+          panel.hass = {callApi: async () => structuredClone(data)};
+          await panel.load();
+        }""")
+        expect(page.get_by_role("button", name="Save QR for Other light, node 99")).to_be_disabled()
+        expect(page.locator("details[open]")).to_have_count(1)
+        for width in (320, 366, 390, 541, 620, 720, 980):
+            page.set_viewport_size({"width": width, "height": 920})
+            assert page.locator("main").evaluate("e => e.scrollWidth <= e.clientWidth")
+        page.evaluate("""async () => {
+          const panel = document.querySelector("matter-keeper-panel");
+          const data = {...panel.data, saved:[], available:[],signals:0};
+          panel.hass = {callApi: async () => structuredClone(data)};
+          await panel.load();
+        }""")
+        expect(page.get_by_text("Start with an original Matter label")).to_be_visible()
+        expect(page.locator("main .list")).to_have_count(0)
+        expect(page.get_by_role("button", name="Pause", exact=True)).to_be_enabled()
         browser.close()

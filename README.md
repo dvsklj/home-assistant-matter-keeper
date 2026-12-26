@@ -25,6 +25,8 @@ For identical bulbs, scan the labels in any order. **Blink & assign** flashes on
 [Manual installation and upgrades](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/installation.md) · [Troubleshooting](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/troubleshooting.md) · [Security](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/SECURITY.md)
 <!-- ha-marketplace:exclude-end -->
 
+![Matter Keeper showing two open positions, a bulb ready to identify and the status of three saved devices](https://raw.githubusercontent.com/dvsklj/home-assistant-matter-keeper/main/docs/panel.png)
+
 ## What you need
 
 - **Home Assistant 2026.12.3 or later** with administrator access over HTTPS.
@@ -54,7 +56,7 @@ You can also choose **Settings → Marketplace → Add from link** and paste `ht
 | One new device | Select **Add device**, enter a name, choose a room and scan the label. Put the device in pairing mode. |
 | Several new devices | Select **Scan codes**. Tap **Save & scan next** after every label, including the last one. Tap **Done** to close the scanner. Devices pair one at a time. |
 
-If a photo contains several labels, tap the centre of the one you want in the preview. [More scanning tips](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/troubleshooting.md)
+If a photo contains several labels, tap the centre of the one you want in the preview. [Phone screenshots and scanning tips](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/troubleshooting.md)
 
 ## Place identical lights
 
@@ -66,13 +68,11 @@ You can install eight downlights without tracking which bulb came from which box
 
 Already know which label goes where? Choose **Scan QR** beside that position instead.
 
-![Matter Keeper showing two open positions, a bulb ready to identify and the status of three saved devices](https://raw.githubusercontent.com/dvsklj/home-assistant-matter-keeper/main/docs/panel.png)
-
 ## After a factory reset
 
 **Keep the original entry in Matter.** Power the device and put it in pairing mode. Matter Keeper listens for Bluetooth setup signals and checks again every 30 seconds as a fallback. Recovery starts only when the original is offline and a matching setup signal appears. A network outage alone won’t trigger pairing.
 
-**Saved devices** updates automatically. Follow the queue and elapsed pairing time or open **Manage device** for signal details and the last attempt’s duration. If an attempt times out, look for a new device in Matter before retrying. After recovery, check your light groups and any automations that use device IDs or secondary entities. [How recovery works](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/recovery.md)
+The queue and elapsed pairing time update automatically. Tap a row in **Saved devices** to check signal strength and the last pairing duration. If an attempt times out, look for a new device in Matter before retrying. After recovery, check your light groups and any automations that use device IDs or secondary entities. [How recovery works](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/recovery.md)
 
 ## Compatibility and privacy
 
