@@ -5,17 +5,22 @@ import copy
 import time
 
 from homeassistant.components import bluetooth
-from homeassistant.components.matter.helpers import get_node_device_identifier
+from homeassistant.components.matter.helpers import get_matter, get_node_device_identifier
 from homeassistant.core import callback
 from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
-from .matching import adopt, light, reconcile, restore_light
+from .matching import MANUAL, REVIEW, accept_result, reconcile
 from .model import LIMIT, Record, Rejected, parse_qr, scan, wifi_id
 from .placement import choices, place
+from .references import MAX_NODES, inspect_recovery, pairing_ids
+from .review import decide, finish, plan, preview
 
 DOMAIN = "matter_keeper"
+START_INTERVAL = 5
+HANDOFF = 1
+COOLDOWN = 30
 
 
 def identity(attrs):
@@ -40,6 +45,7 @@ class Manager:
         self.timer = None
         self.strengths = {}
         self.attempts = {}
+        self.reviews = {}
 
     @callback
     def advertised(self, info, _change):
@@ -74,6 +80,7 @@ class Manager:
             self.timer = None
 
     async def open(self):
+        self.reviews.clear()
         self.rows, self.paused, self.deadline = await self.hass.async_add_executor_job(
             self.vault.load
         )
@@ -101,7 +108,7 @@ class Manager:
         if len(entries) != 1:
             raise Rejected("A single running Matter controller is required.")
         entry = entries[0]
-        client = entry.runtime_data.adapter.matter_client
+        client = get_matter(self.hass).matter_client
         if not client.connection.connected or not client.server_info:
             raise Rejected("Waiting for Matter Server.")
         return entry, client
@@ -154,7 +161,7 @@ class Manager:
         return None
 
     def status(self):
-        _, client = self.connection()
+        entry, client = self.connection()
         info = client.server_info
         nodes = self.inventory()
         seen = self.observe()
@@ -170,6 +177,7 @@ class Manager:
             elif state in ("Ready", "Cooling down"):
                 rssi = self.signal_strength(r, seen)
             attempt = self.attempts.get(r.id, {})
+            review, review_issue = preview(self, r, entry, client, nodes)
             saved.append(
                 dict(
                     id=r.id,
@@ -177,6 +185,9 @@ class Manager:
                     area=r.area,
                     node=r.node,
                     previous=r.previous,
+                    pairing_ids=pairing_ids(self, r, entry, client, nodes)
+                    if r.previous and state == "Online"
+                    else None,
                     tries=r.tries,
                     due=r.due,
                     updated=r.updated,
@@ -188,6 +199,21 @@ class Manager:
                     duration=attempt.get("duration"),
                     start_rssi=attempt.get("rssi"),
                     metadata_pending=r.metadata_pending,
+                    review=review,
+                    review_issue=review_issue,
+                    can_check_links=bool(
+                        r.hardware
+                        and r.previous
+                        and state == "Online"
+                        and not r.candidate
+                        and any(
+                            (old := nodes.get(n))
+                            and not old["online"]
+                            and old["key"] == r.key[:2]
+                            and old.get("hardware") == r.hardware
+                            for n in r.previous[-MAX_NODES:]
+                        )
+                    ),
                     light_issue=r.light_issue,
                     auto=r.auto,
                     positions=choices(self, r),
@@ -195,7 +221,6 @@ class Manager:
                         r.unplaced
                         and state == "Online"
                         and (r.uid or r.hardware)
-                        and not r.metadata_pending
                         and not self.paused
                     ),
                     candidate=r.candidate,
@@ -312,7 +337,7 @@ class Manager:
         elif action in ("enabled", "recovery") and type(body.get("value")) is bool:
             setattr(row, action, body["value"])
         elif action == "retry" and (row.hold or row.tries >= LIMIT):
-            if row.hold == "Check identity in Matter":
+            if row.hold in (REVIEW, MANUAL):
                 raise Rejected(
                     "Inspect the new node in Matter. Forget this record before linking it again."
                 )
@@ -325,12 +350,18 @@ class Manager:
     async def change(self, body):
         if self.closed or self.broken or self.lock.locked():
             raise Rejected("Busy or unavailable. Refresh and try again.")
+        if body.get("action") == "references":
+            if set(body) != {"action", "id"} or not isinstance(body["id"], str):
+                raise Rejected("Select one saved device.")
+            return inspect_recovery(self, self.select(body["id"]))
         if body.get("action") in ("blink", "assign"):
             async with self.lock:
                 return await place(self, body)
         if self.busy and (body.get("action") != "add" or body.get("node") is not None):
             raise Rejected("Pairing in progress. Try again after this attempt.")
         async with self.lock:
+            if body.get("action") in ("approve", "keep"):
+                return await decide(self, body)
             before = (copy.deepcopy(self.rows), self.paused)
             try:
                 self.update(body)
@@ -340,40 +371,68 @@ class Manager:
                 raise
             if body.get("action") == "forget":
                 self.attempts.pop(body["id"], None)
+                self.reviews.pop(body["id"], None)
+            elif body.get("action") == "enabled":
+                self.reviews.pop(body["id"], None)
+            elif self.paused:
+                self.reviews.clear()
             if not self.paused:
                 self.wake()
 
-    async def apply_metadata(self, row, entry, client, nodes):
-        device = self.device(entry, client, row.node)
-        if not device:
-            return
-        if row.previous and row.hardware:
-            # The node can arrive before HA creates its light. Give the registry
-            # time to settle before treating a missing replacement as a conflict.
-            if time.time() - row.updated < 30 and not light(
-                er.async_get(self.hass), device, entry.entry_id
+    def check_controller(self, entry, client, fabric):
+        """A Matter reload or fabric change invalidates all prior node numbers."""
+        loaded, connected = self.connection()
+        if (
+            loaded is not entry
+            or connected is not client
+            or client.server_info.compressed_fabric_id != fabric
+        ):
+            raise Rejected("Matter controller changed. Check the device in Matter.")
+        return client.server_info
+
+    def check_radio(self, entry, client, fabric):
+        info = self.check_controller(entry, client, fabric)
+        if not (info.bluetooth_enabled or info.ble_proxy_enabled) or not (
+            info.wifi_credentials_set or info.thread_credentials_set
+        ):
+            raise Rejected("Check Bluetooth and network credentials in Matter Server.")
+
+    async def prepare(self, row, entry, client, fabric, signals):
+        """Commit the interruption guard before commissioning, then check eligibility again."""
+        original = copy.copy(row)
+        deadline = self.deadline
+        addresses = dict(signals[row.key[2]])
+        row.begin(self.last)
+        self.deadline = self.last + COOLDOWN
+        armed = False
+        try:
+            await self.save()
+            self.check_radio(entry, client, fabric)
+            nodes = self.inventory()
+            seen = self.observe()
+            if (
+                self.closed
+                or self.paused
+                or time.time() < deadline
+                or seen.get(row.key[2]) != addresses
+                or original.state(nodes, seen, time.time()) != "Ready"
             ):
-                return
-            await restore_light(self, row, entry, client, nodes, device)
-        elif row.light_id and not row.previous:
-            registry = er.async_get(self.hass)
-            current = light(registry, device, entry.entry_id)
-            if not current:
-                row.light_issue = time.time() - row.updated >= 30
-                return
-            if current.entity_id != row.light_id:
-                try:
-                    registry.async_update_entity(current.entity_id, new_entity_id=row.light_id)
-                except ValueError:
-                    row.light_issue = True
-                    return
-            row.light_issue = False
-        changes = {"name_by_user": row.name}
-        if row.area and row.area in self.areas():
-            changes["area_id"] = row.area
-        dr.async_get(self.hass).async_update_device(device.id, **changes)
-        row.metadata_pending = False
-        await self.save()
+                return None
+            # Include bridges and incomplete nodes that the panel cannot show.
+            known = {node.node_id for node in client.get_nodes()}
+            before = {n: d.copy() for n, d in nodes.items()}
+            self.attempts[row.id] = {"rssi": self.signal_strength(row, seen)}
+            armed = True
+            return before, known
+        finally:
+            if not armed:
+                # No radio command went out, so this is not a failed attempt.
+                row.tries, row.updated = original.tries, original.updated
+                row.hold, row.due = original.hold, original.due
+                self.deadline = deadline
+                if not self.broken:
+                    await self.save()
+                    self.wake()
 
     async def tick(self, *_):
         if self.closed or self.broken or self.busy:
@@ -384,7 +443,7 @@ class Manager:
         try:
             async with self.lock:
                 entry, client = self.connection()
-                info = client.server_info
+                fabric = client.server_info.compressed_fabric_id
                 nodes = self.inventory()
                 self.last = time.time()
                 self.error = ""
@@ -393,23 +452,21 @@ class Manager:
                 for row in self.rows:
                     if reconcile(row, nodes, self.rows):
                         await self.save()
-                    if row.enabled and row.metadata_pending and row.node in nodes:
-                        current = nodes[row.node]
-                        if (
-                            current["key"] == row.key[:2]
-                            and (not row.uid or current["uid"] == row.uid)
-                            and (not row.hardware or current.get("hardware") == row.hardware)
-                        ):
-                            await self.apply_metadata(row, entry, client, nodes)
+                    if row.enabled and row.metadata_pending:
+                        # Pairing never authorizes registry writes. Only clear pending work
+                        # when HA already has the desired values, including after a restart.
+                        try:
+                            if not plan(self, row, entry, client, nodes).changes():
+                                await finish(self, row)
+                        except Rejected:
+                            if self.broken:
+                                raise
                     if row.enabled and row.metadata_pending and self.last - row.updated < 30:
                         self.wake(3)
-                if not (info.bluetooth_enabled or info.ble_proxy_enabled) or not (
-                    info.wifi_credentials_set or info.thread_credentials_set
-                ):
-                    self.error = "Check Bluetooth and network credentials in Matter Server."
-                    return
-                # Metadata writes can yield to other tasks. Use current signals,
-                # not the ones that woke this task, when choosing the next device.
+                # Review writes may have yielded while the inventory was changing.
+                self.check_radio(entry, client, fabric)
+                nodes = self.inventory()
+                self.last = time.time()
                 signals = self.observe()
                 for row in sorted(self.rows, key=lambda r: r.updated):
                     if row.metadata_pending:
@@ -427,19 +484,20 @@ class Manager:
                             self.wake(self.deadline - self.last)
                             return
                         self.busy = row.id
-                        self.attempts[row.id] = {"rssi": self.signal_strength(row, signals)}
-                        row.begin(self.last)
-                        self.deadline = self.last + 30
-                        # Commit before the radio request. A crash requires human review.
-                        await self.save()
+                        prepared = await self.prepare(row, entry, client, fabric, signals)
+                        if prepared is None:
+                            return
                         break
                 else:
                     return
             # Keep enrollment open for the next unassigned code while the radio is busy.
             started = time.monotonic()
-            await self.attempt(row.qr, client, nodes)
+            fast = await self.attempt(row.qr, entry, client, fabric, *prepared)
             self.attempts[row.id]["duration"] = round(time.monotonic() - started)
-            self.wake()
+            if fast:
+                self.wake(HANDOFF)
+            else:
+                self.wake()
         except Rejected as exc:
             self.error = str(exc)
         except Exception:
@@ -447,24 +505,81 @@ class Manager:
         finally:
             self.busy = ""
 
-    async def attempt(self, qr, client, nodes):
+    async def attempt(self, qr, entry, client, fabric, before, known):
         result = None
         hold = "Check interrupted attempt"
+        started = time.time()
+        cancelled = False
         try:
             async with asyncio.timeout(240):
                 result = await client.commission_with_code(qr, network_only=False)
+        except asyncio.CancelledError:
+            # The Matter client cancels pending requests if its connection drops.
+            cancelled = True
         except TimeoutError:
             hold = "Check timeout in Matter"
         except Exception:
             # Never log or persist the upstream error. It may echo the payload.
             hold = ""
+        finished = time.time()
+        # A node-added event can trail the response. Give it one brief chance
+        # to arrive while the radio is reserved but the enrollment lock is free.
+        node = getattr(result, "node_id", None)
+        if type(node) is int and node > 0 and node not in known and node not in before:
+            try:
+                self.check_controller(entry, client, fabric)
+                nodes = self.inventory()
+                if not nodes.get(node, {}).get("online") and self.other_ready(nodes):
+                    await asyncio.sleep(HANDOFF)
+            except asyncio.CancelledError:
+                result = None
+                cancelled = True
+            except Exception:
+                # This probe is optional. Persist the guard even if inventory fails.
+                # complete() repeats the checks under the lock before adoption.
+                pass
+        fast = False
         async with self.lock:
-            if self.broken:
-                return
-            row = self.select(self.busy)
-            if result is None:
+            if not self.broken:
+                row = self.select(self.busy)
+                self.deadline = finished + COOLDOWN
                 row.hold = hold
-            else:
-                attrs = result.attributes
-                adopt(row, result.node_id, *identity(attrs), wifi_id(attrs), nodes, self.rows)
-            await self.save()
+                try:
+                    if result is not None:
+                        interval = self.complete(row, result, entry, client, fabric, before, known)
+                        if interval is not None:
+                            fast = interval == START_INTERVAL
+                            self.deadline = max(started + interval, finished + HANDOFF)
+                finally:
+                    await self.save()
+        if cancelled:
+            raise asyncio.CancelledError
+        return fast
+
+    def complete(self, row, result, entry, client, fabric, before, known):
+        """Only shorten the persisted gate for a verified handoff to a different device."""
+        row.hold = MANUAL
+        self.check_controller(entry, client, fabric)
+        node = getattr(result, "node_id", None)
+        attrs = getattr(result, "attributes", None)
+        if type(node) is not int or node <= 0 or not isinstance(attrs, dict):
+            return None
+        row.candidate = node
+        if node in known:
+            return None
+        nodes = self.inventory()
+        if not accept_result(row, node, *identity(attrs), wifi_id(attrs), before, nodes, self.rows):
+            return None
+        return START_INTERVAL if self.other_ready(nodes) else COOLDOWN
+
+    def other_ready(self, nodes):
+        row = self.select(self.busy)
+        signals = self.observe()
+        now = time.time()
+        return any(
+            other.id != row.id
+            and other.key[2] != row.key[2]
+            and not other.metadata_pending
+            and other.state(nodes, signals, now) == "Ready"
+            for other in self.rows
+        )

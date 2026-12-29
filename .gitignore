@@ -20,6 +20,9 @@ positions.json
 !custom_components/matter_keeper/brand/icon.png
 !custom_components/matter_keeper/brand/icon@2x.png
 !docs/panel.png
+!docs/review.png
+!docs/references.png
+!docs/pairings.png
 !docs/scan.png
 !docs/queue.png
 *.pem

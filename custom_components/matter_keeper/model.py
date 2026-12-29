@@ -115,6 +115,8 @@ class Record:
     light_id: str = ""
     light_issue: bool = False
     unplaced: bool = False
+    # Encrypted recovery evidence for a single in-flight setting ID transfer.
+    pending_setting: dict[str, str] = field(default_factory=dict, repr=False)
 
     @cached_property
     def key(self):
@@ -179,4 +181,4 @@ class Record:
         self.hold = ""
         self.due = now + SETTLE
         self.updated = now
-        self.metadata_pending = True
+        self.metadata_pending = not self.unplaced or bool(self.area)

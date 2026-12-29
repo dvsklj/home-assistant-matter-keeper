@@ -16,7 +16,7 @@ async def async_get_config_entry_diagnostics(hass, entry):
         "open_positions": len(data["positions"]),
         "saved_count": len(data["saved"]),
         "states": dict(Counter(d["state"] for d in data["saved"])),
-        "restored": sum(bool(d["previous"]) for d in data["saved"]),
+        "with_previous_pairings": sum(bool(d["previous"]) for d in data["saved"]),
         "light_issues": sum(d["light_issue"] for d in data["saved"]),
         "metadata_pending": sum(d["metadata_pending"] for d in data["saved"]),
         "wifi_interfaces": sum(bool(d.get("hardware")) for d in nodes.values()),

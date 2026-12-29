@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from custom_components.matter_keeper import matching
-from custom_components.matter_keeper.matching import REVIEW, adopt, reconcile, restore_light
+from custom_components.matter_keeper import matching, review
+from custom_components.matter_keeper.matching import REVIEW, adopt, reconcile
 from custom_components.matter_keeper.model import Record, wifi_id
 
 CODE = "MT:Y.K9042C00KA0648G00"
@@ -123,7 +123,16 @@ async def test_light_group_target_and_rollback(monkeypatch, collision):
     original = "light.dining"
     other = "light.new"
     entries = {
-        eid: NS(entity_id=eid, device_id=i, platform="matter", name=None, config_entry_id="m")
+        eid: NS(
+            id=str(i),
+            entity_id=eid,
+            device_id=i,
+            platform="matter",
+            name=None,
+            config_entry_id="m",
+            entity_category=None,
+            disabled=False,
+        )
         for i, eid in [(3, original), (7, other)]
     }
 
@@ -138,14 +147,27 @@ async def test_light_group_target_and_rollback(monkeypatch, collision):
     monkeypatch.setattr(
         matching.er,
         "async_entries_for_device",
-        lambda r, d: [x for x in entries.values() if x.device_id == d],
+        lambda r, d, **kwargs: [x for x in entries.values() if x.device_id == d],
     )
     keeper = NS(
-        save=AsyncMock(), device=lambda e, c, n: NS(id=n), hass=NS(states=NS(get=lambda eid: None))
+        save=AsyncMock(),
+        device=lambda e, c, n: NS(id=n),
+        hass=NS(states=NS(get=lambda eid: None)),
+        inventory=lambda: nodes,
+        areas=lambda: {"dining": "Dining"},
+        rows=[row],
+        select=lambda key: row,
+        broken=False,
+        reviews={},
+        connection=lambda: (NS(entry_id="m"), None),
+        paused=False,
     )
 
+    nodes[7].update(name=row.name, area=row.area)
+
     async def restore():
-        await restore_light(keeper, row, NS(entry_id="m"), None, nodes, NS(id=7))
+        ticket, _ = review.preview(keeper, row, NS(entry_id="m"), None, nodes)
+        await review.decide(keeper, {"action": "approve", "tokens": [ticket["token"]]})
 
     if collision:
         with pytest.raises(ValueError):
@@ -153,6 +175,6 @@ async def test_light_group_target_and_rollback(monkeypatch, collision):
         assert entries[original].device_id == 3 and entries[other].device_id == 7
     else:
         await restore()
-        await restore()
+        assert not row.metadata_pending
         assert entries[original].device_id == 7 and entries[original + "_previous_3"].device_id == 3
         assert not row.light_issue and row.light_id == original

@@ -5,7 +5,12 @@ import time
 
 from homeassistant.helpers import entity_registry as er
 
+from .model import Rejected
+
 REVIEW = "Check identity in Matter"
+# Positive evidence of an unsafe result must survive a restart and must never
+# enter the legacy reconciliation path, even if a conflicting node disappears.
+MANUAL = f"{REVIEW} (manual)"
 
 
 def related(row, nodes):
@@ -23,6 +28,63 @@ def owned(rows, row):
         for n in [other.node, *other.previous, other.candidate]
         if n
     }
+
+
+def accept_result(row, node, key, uid, hardware, before, nodes, rows):
+    """Revalidate the radio result against live inventory. Return fast-handoff eligibility."""
+    row.hold = MANUAL
+    if node in before or node in owned(rows, row) or node in row.previous or key != row.key[:2]:
+        return False
+    current = nodes.get(node)
+    if current and (
+        current["key"] != key
+        or current.get("custom")
+        or current.get("area")
+        or (uid and current.get("uid") and current["uid"] != uid)
+        or (hardware and current.get("hardware") and current["hardware"] != hardware)
+    ):
+        return False
+    if row.node is not None:
+        old = nodes.get(row.node)
+        prior = before.get(row.node)
+        if (
+            not old
+            or not prior
+            or old["online"]
+            or any(old.get(k) != prior.get(k) for k in ("key", "hardware", "uid", "created"))
+            or any(nodes.get(n, {}).get("online") for n in row.previous)
+            or (hardware and old.get("hardware") and old["hardware"] != hardware)
+        ):
+            return False
+    if hardware:
+        # A first scan can recover one offline predecessor. It must have been
+        # present and offline before the attempt, not appeared during it.
+        peers = {n for n, d in nodes.items() if n != node and d.get("hardware") == hardware}
+        prior_peers = {n for n, d in before.items() if d.get("hardware") == hardware}
+        if peers != prior_peers or any(
+            before[n]["online"]
+            or nodes[n]["online"]
+            or nodes[n]["key"] != key
+            or before[n].get("uid") != nodes[n].get("uid")
+            for n in peers
+        ):
+            return False
+        if row.node is not None and peers - {row.node, *row.previous}:
+            return False
+        if row.node is None and (len(peers) > 1 or peers & owned(rows, row)):
+            return False
+
+    adopt(row, node, key, uid, hardware, nodes, rows)
+    # Matter's response can precede its node-added event. Preserve a valid
+    # response but never shorten the interval without live corroboration.
+    return bool(
+        not row.hold
+        and current
+        and current["online"]
+        and (uid or hardware)
+        and (not uid or uid == current.get("uid"))
+        and (not hardware or hardware == current.get("hardware"))
+    )
 
 
 def adopt(row, node, key, uid, hardware, nodes, rows):
@@ -106,12 +168,18 @@ def reconcile(row, nodes, rows):
 def light(registry, device, entry_id):
     lights = [
         e
-        for e in er.async_entries_for_device(registry, device.id)
+        for e in er.async_entries_for_device(registry, device.id, include_disabled_entities=True)
         if e.platform == "matter"
         and e.config_entry_id == entry_id
         and e.entity_id.startswith("light.")
     ]
-    return lights[0] if len(lights) == 1 else None
+    if len(lights) > 1:
+        raise Rejected(
+            "This device has multiple Matter lights. Check the light IDs in Home Assistant."
+        )
+    if lights and (lights[0].disabled or lights[0].device_id != device.id):
+        raise Rejected("Check the disabled light or its device assignment in Home Assistant.")
+    return lights[0] if lights else None
 
 
 async def wait_free(hass, entity_id):
@@ -120,64 +188,3 @@ async def wait_free(hass, entity_id):
             return True
         await asyncio.sleep(0.05)
     return False
-
-
-async def restore_light(keeper, row, entry, client, nodes, device):
-    """Preserve the single main light ID and keep the prior registry entry intact."""
-    if not row.previous or not row.hardware:
-        return
-    prior = row.previous[-1]
-    old = nodes.get(prior)
-    if (
-        not old
-        or old["online"]
-        or old.get("hardware") != row.hardware
-        or old["key"] != row.key[:2]
-        or related(row, nodes) - {row.node, *row.previous}
-    ):
-        row.light_issue = True
-        return
-    previous_device = keeper.device(entry, client, prior)
-    if not previous_device or previous_device.id == device.id:
-        row.light_issue = True
-        return
-    registry = er.async_get(keeper.hass)
-    original = light(registry, previous_device, entry.entry_id)
-    current = light(registry, device, entry.entry_id)
-    if not original and not current:
-        return
-    if not original or not current:
-        row.light_issue = True
-        return
-    wanted = row.light_id or original.entity_id
-    archive = f"{wanted}_previous_{prior}"
-    if current.entity_id == wanted:
-        row.light_issue = False
-        return
-    if (
-        original.entity_id not in (wanted, archive)
-        or len(archive) > 255
-        or current.name
-        or (original.entity_id == wanted and registry.async_get(archive))
-    ):
-        row.light_issue = True
-        return
-    row.light_id = wanted
-    row.light_issue = True
-    await keeper.save()
-    if original.entity_id == wanted:
-        if registry.async_get(wanted) != original:
-            return
-        registry.async_update_entity(wanted, new_entity_id=archive)
-    try:
-        if (
-            await wait_free(keeper.hass, wanted)
-            and registry.async_get(current.entity_id) == current
-            and not registry.async_get(wanted)
-        ):
-            registry.async_update_entity(current.entity_id, new_entity_id=wanted)
-            row.light_issue = False
-    finally:
-        if row.light_issue and not registry.async_get(wanted) and registry.async_get(archive):
-            if await wait_free(keeper.hass, wanted):
-                registry.async_update_entity(archive, new_entity_id=wanted)

@@ -12,7 +12,7 @@ from cryptography.fernet import InvalidToken
 from homeassistant.components.http import KEY_HASS
 from homeassistant.exceptions import Unauthorized
 
-from custom_components.matter_keeper import Admin
+from custom_components.matter_keeper import Admin, review
 from custom_components.matter_keeper.manager import Manager
 from custom_components.matter_keeper.model import SERVICE, Record, Rejected, parse_qr, scan
 from custom_components.matter_keeper.vault import Vault
@@ -88,11 +88,13 @@ async def keeper(tmp_path):
     client = NS(
         connection=NS(connected=True),
         server_info=NS(
+            compressed_fabric_id=42,
             bluetooth_enabled=True,
             ble_proxy_enabled=False,
             wifi_credentials_set=True,
             thread_credentials_set=False,
         ),
+        get_nodes=lambda: [],
         commission_with_code=AsyncMock(return_value=NS(node_id=7, attributes=ATTRS)),
     )
     hass = NS(async_add_executor_job=asyncio.to_thread)
@@ -157,10 +159,11 @@ async def test_existing_offline_and_confirmed_advertisement(keeper):
     assert (row.node, row.previous) == (7, [3])
     assert row.metadata_pending
     nodes[7] = nodes[3].copy()
-    keeper.apply_metadata = AsyncMock()
+    keeper.device = Mock()
     keeper.deadline = 0
     await keeper.tick()
-    keeper.apply_metadata.assert_awaited_once()
+    keeper.device.assert_not_called()
+    assert row.metadata_pending
     assert keeper.connection()[1].commission_with_code.await_count == 1
 
 
@@ -320,12 +323,10 @@ async def test_bluetooth_wake_drains_queue_without_the_periodic_tick(keeper):
         events.append(("pair", node))
         return NS(node_id=node, attributes=ATTRS)
 
-    async def apply(row, *_):
-        row.metadata_pending = False
-        events.append(("restore", row.node))
-
     client.commission_with_code.side_effect = commission
-    keeper.apply_metadata = apply
+    keeper.device = lambda *a: NS(id="new")
+    entry = NS(entry_id="m")
+    keeper.connection = lambda: (entry, client)
     keeper.wake()
     for _ in range(3):
         # Simulate the timer firing, without waiting for wall time.
@@ -336,28 +337,35 @@ async def test_bluetooth_wake_drains_queue_without_the_periodic_tick(keeper):
         keeper.deadline = 0  # Simulate a commission that took over 30 seconds.
     keeper.close()
     assert client.commission_with_code.await_count == 2
-    assert events == [("pair", 7), ("restore", 7), ("pair", 8), ("restore", 8)]
+    assert events == [("pair", 7), ("pair", 8)]
+    assert keeper.rows[0].metadata_pending and not keeper.rows[1].metadata_pending
 
 
 async def test_fast_check_waits_for_light_registration(keeper, monkeypatch):
-    from custom_components.matter_keeper import manager
-
     row = await enroll(keeper)
     row.previous, row.hardware, row.node = [1], "synthetic", 2
     row.metadata_pending = True
-    keeper.device = lambda *a: NS(id="new")
-    monkeypatch.setattr(manager.er, "async_get", lambda h: Mock())
-    monkeypatch.setattr(manager.dr, "async_get", lambda h: Mock())
-    monkeypatch.setattr(manager, "light", lambda *a: None)
-    restore = AsyncMock()
-    monkeypatch.setattr(manager, "restore_light", restore)
-    await keeper.apply_metadata(row, NS(entry_id="m"), None, {})
+    client = keeper.connection()[1]
+    keeper.connection = lambda: (NS(entry_id="m"), client)
+    keeper.device = lambda e, c, n: NS(id=n)
+    keeper.inventory = lambda: {
+        n: dict(online=n == 2, key=KEY[:2], hardware="synthetic", name="Generic") for n in [1, 2]
+    }
+    keeper.hass.states = NS(get=lambda eid: None)
+    registry = Mock()
+    registry.async_get.return_value = None
+    monkeypatch.setattr(review.er, "async_get", lambda h: registry)
+    monkeypatch.setattr(review.er, "async_entries_for_device", lambda *args, **kwargs: [])
+    monkeypatch.setattr(review, "light", lambda *a: None)
+    await keeper.tick()
     assert row.metadata_pending and not row.light_issue
-    restore.assert_not_awaited()
-    monkeypatch.setattr(manager, "light", lambda *a: NS(entity_id="light.new"))
-    await keeper.apply_metadata(row, NS(entry_id="m"), None, {})
-    assert not row.metadata_pending
-    restore.assert_awaited_once()
+    assert "Waiting" in keeper.status()["saved"][0]["review_issue"]
+    monkeypatch.setattr(
+        review, "light", lambda _, d, e: NS(entity_id=f"light.bulb_{d.id}", id=str(d.id), name=None)
+    )
+    await keeper.tick()
+    assert keeper.status()["saved"][0]["review"]["changes"][1]["after"] == "light.bulb_1"
+    registry.async_update_entity.assert_not_called()
 
 
 @pytest.mark.parametrize("method", ["get", "post"])
@@ -403,10 +411,17 @@ async def test_planned_light(keeper, monkeypatch):
     assert not keeper.status()["positions"]
     row = keeper.rows[0]
     keeper.device = lambda *args: NS(id="new")
-    monkeypatch.setattr(manager, "light", lambda *a: NS(entity_id="light.generic"))
+    monkeypatch.setattr(review, "light", lambda *a: NS(id="a", entity_id="light.generic"))
     dev = Mock()
     monkeypatch.setattr(manager.dr, "async_get", lambda h: dev)
-    await keeper.apply_metadata(row, NS(entry_id="m"), None, {})
+    client = keeper.connection()[1]
+    keeper.connection = lambda: (NS(entry_id="m"), client)
+    keeper.inventory = lambda: {7: dict(key=KEY[:2], uid="stable", online=True, name="Generic")}
+    await keeper.tick()
+    registry.async_update_entity.assert_not_called()
+    dev.async_update_device.assert_not_called()
+    token = keeper.status()["saved"][0]["review"]["token"]
+    await keeper.change({"action": "approve", "tokens": [token]})
     registry.async_update_entity.assert_called_once_with("light.generic", new_entity_id=slot)
     dev.async_update_device.assert_called_once_with("new", name_by_user="Spot A", area_id="test")
 
@@ -454,8 +469,8 @@ async def test_blink_assign_and_resume(keeper, monkeypatch, interruption):
     dev = Mock()
     monkeypatch.setattr(manager.er, "async_get", lambda h: registry)
     monkeypatch.setattr(manager.dr, "async_get", lambda h: dev)
-    for module in (manager, placement):
-        monkeypatch.setattr(module, "light", lambda *a: NS(entity_id="light.generic"))
+    for module in (review, placement):
+        monkeypatch.setattr(module, "light", lambda *a: NS(id="a", entity_id="light.generic"))
     pulse = AsyncMock()
     monkeypatch.setattr(placement, "pulse", pulse)
     await keeper.tick()
@@ -494,6 +509,9 @@ async def test_blink_assign_and_resume(keeper, monkeypatch, interruption):
         assert keeper.rows[0].metadata_pending and not keeper.status()["positions"]
         registry.async_update_entity.reset_mock(side_effect=True)
         await keeper.tick()
+        registry.async_update_entity.assert_not_called()
+        token = keeper.status()["saved"][0]["review"]["token"]
+        await keeper.change({"action": "approve", "tokens": [token]})
     else:
         await keeper.change({**assign, **second})
     registry.async_update_entity.assert_called_once_with("light.generic", new_entity_id=slot)
@@ -536,3 +554,141 @@ async def test_bad_plan_does_not_stop_recovery(keeper, override):
     assert CODE not in str(status)
     await keeper.tick()
     assert keeper.rows[0].node == 7
+
+
+def reviewed(keeper, monkeypatch, extra=False):
+    """Emulate an already paired set with proposed names and rooms."""
+    client = keeper.connection()[1]
+    keeper.connection = lambda: (NS(entry_id="m"), client)
+    keeper.device = lambda e, c, n: NS(id=f"device-{n}")
+    nodes = {}
+    codes = [CODE, CODE[:13] + "L" + CODE[14:]] if extra else [CODE]
+    for n, code in enumerate(codes, 1):
+        keeper.rows.append(
+            Record(f"Light {n}", "test", code, node=n, uid=str(n), metadata_pending=True)
+        )
+        nodes[n] = dict(key=KEY[:2], uid=str(n), online=True, name="Generic", area="")
+    keeper.inventory = lambda: nodes
+    dev = Mock()
+    monkeypatch.setattr(review.dr, "async_get", lambda h: dev)
+    return nodes, dev
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [
+        "disabled",
+        "global",
+        "busy",
+        "offline",
+        "changed_uid",
+        "forgotten",
+        "renamed",
+        "moved",
+        "reloaded",
+        "occupied",
+        "altered",
+        "lost_area",
+    ],
+)
+async def test_review_stale_or_unavailable(keeper, monkeypatch, reason):
+    nodes, dev = reviewed(keeper, monkeypatch)
+    await keeper.save()
+    row = keeper.rows[0]
+
+    def ticket():
+        return keeper.status()["saved"][0]["review"]["token"]
+
+    token = ticket()
+    assert ticket() == token
+    if reason == "global":
+        await keeper.change({"action": "pause", "value": True})
+    if reason == "disabled":
+        await keeper.change({"action": "enabled", "id": row.id, "value": False})
+    if reason == "busy":
+        keeper.busy = "pairing"
+    if reason == "offline":
+        nodes[1]["online"] = False
+    if reason == "changed_uid":
+        nodes[1]["uid"] = "other"
+    if reason == "forgotten":
+        await keeper.change({"action": "forget", "id": row.id})
+    if reason == "renamed":
+        nodes[1]["name"] = "User edit"
+        assert ticket() != token
+    if reason == "moved":
+        nodes[1]["area"] = "test"
+    if reason == "reloaded":
+        await keeper.open()
+        assert ticket() != token
+    if reason == "occupied":
+        keeper.device = lambda *a: NS(id="other")
+    if reason == "altered":
+        token = "x" * 32
+    if reason == "lost_area":
+        keeper.areas = lambda: {}
+    for action in ["approve", "keep"]:
+        with pytest.raises(Rejected):
+            await keeper.change({"action": action, "tokens": [token]})
+    dev.async_update_device.assert_not_called()
+
+
+async def test_batch_input_and_replay(keeper, monkeypatch):
+    _, dev = reviewed(keeper, monkeypatch, extra=True)
+    first, second = [x["review"]["token"] for x in keeper.status()["saved"]]
+    for tokens in [None, [], {}, first, [{}], [first] * 257, [first, first], [first, "x" * 32]]:
+        with pytest.raises(Rejected):
+            await keeper.change({"action": "approve", "tokens": tokens})
+    with pytest.raises(Rejected):
+        await keeper.change({"action": "keep", "tokens": [first, second]})
+    with pytest.raises(Rejected):
+        await keeper.change({"action": "approve", "tokens": [first], "entity_id": "light.custom"})
+    dev.async_update_device.assert_not_called()
+    assert await keeper.change({"action": "approve", "tokens": [second]}) == {"applied": 1}
+    with pytest.raises(Rejected):
+        await keeper.change({"action": "approve", "tokens": [second]})
+    dev.async_update_device.assert_called_once_with(
+        "device-2", name_by_user="Light 2", area_id="test"
+    )
+    await keeper.open()
+    assert [r.metadata_pending for r in keeper.rows] == [True, False]
+
+
+async def test_partial_batch_error_keeps_pending_and_hides_detail(keeper, monkeypatch):
+    _, dev = reviewed(keeper, monkeypatch, extra=True)
+    tokens = [x["review"]["token"] for x in keeper.status()["saved"]]
+    dev.async_update_device.side_effect = [None, ValueError(CODE)]
+    with pytest.raises(Rejected, match="Applied 1 of 2") as exc:
+        await keeper.change({"action": "approve", "tokens": tokens})
+    assert CODE not in str(exc.value)
+    await keeper.open()
+    await keeper.tick()
+    assert [r.metadata_pending for r in keeper.rows] == [False, True]
+    assert dev.async_update_device.call_count == 2
+
+
+async def test_same_settings_need_no_approval(keeper, monkeypatch):
+    nodes, dev = reviewed(keeper, monkeypatch)
+    nodes[1].update(name="Light 1", area="test")
+    await keeper.tick()
+    assert not keeper.rows[0].metadata_pending
+    dev.async_update_device.assert_not_called()
+
+
+async def test_unplaced_room_only(keeper, monkeypatch):
+    row = await enroll(keeper, auto=True, area="test")
+    await keeper.tick()
+    client = keeper.connection()[1]
+    keeper.connection = lambda: (NS(entry_id="m"), client)
+    keeper.device = lambda *a: NS(id="device")
+    keeper.inventory = lambda: {7: dict(online=True, key=KEY[:2], uid="stable", name="Generic")}
+    dev = Mock()
+    monkeypatch.setattr(review.dr, "async_get", lambda h: dev)
+    await keeper.tick()
+    item = keeper.status()["saved"][0]
+    assert item["ready_to_place"] and row.metadata_pending
+    assert item["review"]["changes"] == [dict(label="Area", before="", after="Test")]
+    dev.async_update_device.assert_not_called()
+    await keeper.change({"action": "approve", "tokens": [item["review"]["token"]]})
+    dev.async_update_device.assert_called_once_with("device", area_id="test")
+    assert row.unplaced and not row.metadata_pending

@@ -27,14 +27,28 @@ function pixels(source, x, y, w, h, limit) {
 }
 
 let detector;
+let nativeStalled = false;
 async function decode(image, fallback = true) {
   let hits = [];
-  if (typeof BarcodeDetector !== "undefined") {
+  if (!nativeStalled && typeof BarcodeDetector !== "undefined") {
+    let timer;
     try {
       detector ??= new BarcodeDetector({ formats: ["qr_code"] });
-      hits = (await detector.detect(image)).map((hit) => hit.rawValue);
+      // Some browsers expose detect() but never settle its promise. Don't
+      // block the local decoders or repeat that wait on every crop and frame.
+      const timeout = new Promise((resolve) => {
+        timer = setTimeout(() => {
+          nativeStalled = true;
+          detector = undefined;
+          resolve([]);
+        }, 1000);
+      });
+      const results = await Promise.race([detector.detect(image), timeout]);
+      hits = results.map((hit) => hit.rawValue);
     } catch {
       /* Unsupported native detector. */
+    } finally {
+      clearTimeout(timer);
     }
   }
   try {

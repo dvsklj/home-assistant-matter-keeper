@@ -2,6 +2,7 @@
 
 import json
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 
 from aiohttp import web
@@ -23,6 +24,9 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 SLUG = "matter-keeper"
 ASSETS = "/matter_keeper_static"
+VERSION = "1.6.0"
+ICON_URL = f"{ASSETS}/icon.js?v={VERSION}"
+PANEL_URL = f"{ASSETS}/panel.js?v={VERSION}"
 HEADERS = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
 
 
@@ -30,7 +34,7 @@ class Admin(HomeAssistantView):
     url = "/api/matter_keeper"
     name = "api:matter_keeper"
     requires_auth = True
-    max_body_size = 4096
+    max_body_size = 12288  # Up to 256 opaque review tickets.
 
     @require_admin
     async def get(self, request):
@@ -44,11 +48,14 @@ class Admin(HomeAssistantView):
         if request.content_type != "application/json" or request.query:
             raise web.HTTPBadRequest()
         try:
-            body = json.loads(await request.read())
+            raw = await request.read()
+            body = json.loads(raw)
         except ValueError, RecursionError:
             raise web.HTTPBadRequest() from None
         if not isinstance(body, dict):
             raise web.HTTPBadRequest()
+        if len(raw) > 4096 and body.get("action") != "approve":
+            raise web.HTTPRequestEntityTooLarge(max_size=4096, actual_size=len(raw))
         keeper = self.current(request)
         try:
             result = await keeper.change(body)
@@ -75,7 +82,7 @@ async def async_setup(hass, config):
     await hass.http.async_register_static_paths(
         [
             StaticPathConfig(f"{ASSETS}/{file}", str(directory / file), False)
-            for file in ("panel.js", "qr.js", "scanner.js", "reader.js", "reader.wasm")
+            for file in ("icon.js", "panel.js", "qr.js", "scanner.js", "reader.js", "reader.wasm")
         ]
     )
     hass.http.register_view(Admin())
@@ -91,14 +98,17 @@ async def async_setup_entry(hass, entry):
         keeper.connection()
     except Exception:
         raise ConfigEntryNotReady("Check the vault files and Matter Server connection.") from None
+    # The sidebar renders before the admin panel is opened. Load only the icon globally.
+    frontend.add_extra_js_url(hass, ICON_URL)
+    entry.async_on_unload(partial(frontend.remove_extra_js_url, hass, ICON_URL))
     await panel_custom.async_register_panel(
         hass,
         frontend_url_path=SLUG,
         webcomponent_name="matter-keeper-panel",
         sidebar_title="Matter Keeper",
-        sidebar_icon="mdi:lightbulb-auto-outline",
+        sidebar_icon="matter-keeper:keeper-check",
         require_admin=True,
-        module_url=f"{ASSETS}/panel.js?v=1.5.1",
+        module_url=PANEL_URL,
         config_panel_domain=DOMAIN,
     )
     hass.data[DOMAIN] = entry.runtime_data = keeper

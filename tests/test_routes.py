@@ -1,10 +1,12 @@
 """Exercise Home Assistant's actual HTTP dispatch and Matter client data shapes."""
 
 import asyncio
+from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock, Mock
 
 from aiohttp import web
+from homeassistant.components import frontend
 from homeassistant.components.matter.helpers import get_node_device_identifier
 from homeassistant.helpers import network
 from homeassistant.helpers.http import KEY_AUTHENTICATED, KEY_HASS
@@ -17,12 +19,29 @@ from custom_components.matter_keeper.vault import Vault
 CODE = "MT:Y.K9042C00KA0648G00"
 
 
+async def test_icon_served_as_a_single_uncached_asset():
+    from custom_components import matter_keeper as component
+
+    http = NS(async_register_static_paths=AsyncMock(), register_view=Mock())
+    assert await component.async_setup(NS(http=http), {})
+    paths = http.async_register_static_paths.call_args.args[0]
+    icon_url = component.ICON_URL.split("?")[0]
+    [icon] = [item for item in paths if item.url_path == icon_url]
+    assert Path(icon.path) == Path(component.__file__).with_name("icon.js")
+    assert not icon.cache_headers
+
+
 async def test_passive_listener_and_timer_lifecycle(tmp_path, monkeypatch):
     from homeassistant.helpers import event
 
     from custom_components import matter_keeper as component
 
-    hass = NS(config=NS(path=lambda _: tmp_path), data={}, async_add_executor_job=asyncio.to_thread)
+    modules = frontend.UrlManager(Mock(), ["/other.js"])
+    hass = NS(
+        config=NS(path=lambda _: tmp_path),
+        data={frontend.DATA_EXTRA_MODULE_URL: modules},
+        async_add_executor_job=asyncio.to_thread,
+    )
     tasks = []
     entry = NS(
         async_on_unload=Mock(),
@@ -41,6 +60,10 @@ async def test_passive_listener_and_timer_lifecycle(tmp_path, monkeypatch):
     assert await component.async_setup_entry(hass, entry)
     await asyncio.gather(*tasks)
     keeper = entry.runtime_data
+    panel = component.panel_custom.async_register_panel.call_args.kwargs
+    assert panel["sidebar_icon"] == "matter-keeper:keeper-check"
+    assert panel["require_admin"] and panel["module_url"] == component.PANEL_URL
+    assert modules.urls == {"/other.js", component.ICON_URL}
     register.assert_called_once_with(
         hass,
         keeper.advertised,
@@ -55,9 +78,14 @@ async def test_passive_listener_and_timer_lifecycle(tmp_path, monkeypatch):
     keeper.busy = "pairing"
     assert not await component.async_unload_entry(hass, entry)
     assert not timer.cancelled()
+    assert component.ICON_URL in modules.urls
     keeper.busy = ""
     assert await component.async_unload_entry(hass, entry)
-    assert timer.cancelled() and keeper.closed and not hass.data
+    # Core runs entry callbacks only after a successful unload.
+    for call in reversed(entry.async_on_unload.call_args_list):
+        call.args[0]()
+    assert modules.urls == {"/other.js"}
+    assert timer.cancelled() and keeper.closed and component.DOMAIN not in hass.data
 
 
 async def test_real_route_permissions_and_inventory(tmp_path, monkeypatch, aiohttp_client):
@@ -81,10 +109,11 @@ async def test_real_route_permissions_and_inventory(tmp_path, monkeypatch, aioht
     )
     client = NS(
         connection=NS(connected=True),
-        get_nodes=lambda: [node],
+        get_nodes=lambda: nodes,
         server_info=info,
         commission_with_code=AsyncMock(return_value=NS(node_id=24, attributes=attrs)),
     )
+    nodes = [node]
     entry = NS(entry_id="matter_test", runtime_data=NS(adapter=NS(matter_client=client)))
     hass = NS(
         is_stopping=False,
@@ -142,9 +171,48 @@ async def test_real_route_permissions_and_inventory(tmp_path, monkeypatch, aioht
     manager.observe = lambda: {3840: {"a": (65521, 32768, 3840)}}
     await manager.tick()
     client.commission_with_code.assert_awaited_once()
-    node.node_id = 24
-    node.available = True
+    nodes.append(NS(node_id=24, node_data=node.node_data, available=True))
+    reg.async_get_device_by_identifier.return_value = NS(
+        name="Generic", name_by_user=None, area_id=None, id="new"
+    )
     await manager.tick()
+    reg.async_update_device.assert_not_called()
+    state = await (await http.get(url, headers=auth)).json()
+    item = state["saved"][0]
+    assert item["metadata_pending"] and not item["review_issue"]
+    token = item["review"]["token"]
+    assert item["review"]["changes"] == [
+        {"label": "Device name", "before": "Generic", "after": "Lamp"},
+        {"label": "Area", "before": "", "after": "Room"},
+    ]
+    links = {"action": "references", "id": item["id"]}
+    for hdr in ({}, {"Test-Role": "regular"}):
+        assert (await http.post(url, headers=hdr, json=links)).status == 401
+    assert (
+        await http.post(url, headers={**auth, "Origin": "https://other.invalid"}, json=links)
+    ).status == 403
+    # No hardware evidence is available on these simulated nodes.
+    assert (await http.post(url, headers=auth, json=links)).status == 400
+    approve = {"action": "approve", "tokens": [token]}
+    for hdr in ({}, {"Test-Role": "regular"}):
+        assert (await http.post(url, headers=hdr, json=approve)).status == 401
+    assert (
+        await http.post(url, headers={**auth, "Origin": "https://other.invalid"}, json=approve)
+    ).status == 403
+    assert (await http.post(url, headers=auth, json={**approve, "name": "Override"})).status == 400
+    assert (
+        await http.post(
+            url,
+            headers=auth,
+            json={"action": "approve", "tokens": [f"{i:032x}" for i in range(256)]},
+        )
+    ).status == 400
+    assert (
+        await http.post(url, headers=auth, json={"action": "approve", "tokens": ["a" * 13000]})
+    ).status == 413
+    reg.async_update_device.assert_not_called()
+    assert await (await http.post(url, headers=auth, json=approve)).json() == {"applied": 1}
+    assert (await http.post(url, headers=auth, json=approve)).status == 400
     reg.async_update_device.assert_called_once_with("new", name_by_user="Lamp", area_id="room")
     manager.closed = True
     assert (await http.get(url, headers=auth)).status == 503

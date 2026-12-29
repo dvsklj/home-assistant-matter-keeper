@@ -15,7 +15,7 @@
 [license-link]: https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/LICENSE
 <!-- ha-marketplace:exclude-end -->
 
-**Save a Matter QR code once.** After a factory reset, Matter Keeper can automatically pair the device with Home Assistant again. If the hardware matches, it can restore the name, room and main light entity ID.
+**Save a Matter QR code once.** After a factory reset, Matter Keeper can pair the device with Home Assistant again automatically. An administrator reviews and approves changes to names, rooms and entity IDs, one device at a time or in a batch.
 
 For identical bulbs, scan the labels in any order. **Blink & assign** flashes one bulb at a time so you can tap its position.
 
@@ -25,7 +25,7 @@ For identical bulbs, scan the labels in any order. **Blink & assign** flashes on
 [Manual installation and upgrades](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/installation.md) · [Troubleshooting](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/troubleshooting.md) · [Security](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/SECURITY.md)
 <!-- ha-marketplace:exclude-end -->
 
-![Matter Keeper showing two open positions, a bulb ready to identify and the status of three saved devices](https://raw.githubusercontent.com/dvsklj/home-assistant-matter-keeper/main/docs/panel.png)
+![Matter Keeper with two devices awaiting review, one light ready to place and two open positions](https://raw.githubusercontent.com/dvsklj/home-assistant-matter-keeper/main/docs/panel.png)
 
 ## What you need
 
@@ -53,10 +53,10 @@ You can also choose **Settings → Marketplace → Add from link** and paste `ht
 | What you have | What to do in Matter Keeper |
 | --- | --- |
 | Already paired | Under **Already in Matter**, find the correct device and select **Save QR**. Leave it paired and keep **Recover after a factory reset** enabled. |
-| One new device | Select **Add device**, enter a name, choose a room and scan the label. Put the device in pairing mode. |
-| Several new devices | Select **Scan codes**. Tap **Save & scan next** after every label, including the last one. Tap **Done** to close the scanner. Devices pair one at a time. |
+| One new device | Select **Add device**, enter a name, choose a room and scan the label. Put the device in pairing mode. Review any proposed changes after it pairs. |
+| Several new devices | Select **Scan codes**. Tap **Save & scan next** after every label, including the last one. Tap **Done** to close the scanner. Devices pair one at a time. If you chose a room, you can approve the changes together. |
 
-If a photo contains several labels, tap the centre of the one you want in the preview. [Phone screenshots and scanning tips](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/troubleshooting.md)
+Crop photos to one label. If the preview stays open, tap the centre of the QR code to try again. [Phone screenshots and scanning tips](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/troubleshooting.md)
 
 ## Place identical lights
 
@@ -66,17 +66,27 @@ You can install eight downlights without tracking which bulb came from which box
 2. Choose **Scan codes** and save each label. Tap **Done**, then **Blink & assign** once a new light is online.
 3. Tap the position of the bulb that blinked twice. The next bulb blinks automatically. If you’re unsure, choose **Blink again** or **Skip**.
 
-Already know which label goes where? Choose **Scan QR** beside that position instead.
+Already know which label goes where? Choose **Scan QR** beside that position. This reserves the spot. Approve the proposed changes after pairing. With **Blink & assign**, tapping the position confirms the assignment.
 
 ## After a factory reset
 
 **Keep the original entry in Matter.** Power the device and put it in pairing mode. Matter Keeper listens for Bluetooth setup signals and checks again every 30 seconds as a fallback. Recovery starts only when the original is offline and a matching setup signal appears. A network outage alone won’t trigger pairing.
 
-The queue and elapsed pairing time update automatically. Tap a row in **Saved devices** to check signal strength and the last pairing duration. If an attempt times out, look for a new device in Matter before retrying. After recovery, check your light groups and any automations that use device IDs or secondary entities. [How recovery works](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/recovery.md)
+The queue and elapsed pairing time update automatically. Devices pair one at a time. Once the new node is online and verified, another ready device can start as soon as one second later, with at least five seconds between starts. If an attempt times out, look for a new device in Matter before retrying.
+
+## Review & restore
+
+1. Open **Review & restore** after pairing. Check the node and each proposed change. A matched light can reclaim its original entity ID and eligible power-on entity IDs. Check the power-on values separately.
+2. For one device, choose **Apply changes**. For several, select the devices you recognize and check the count on the **Apply** button before confirming. Unchecked devices stay pending.
+3. Check each restored name and light ID. Choose **Check references** to find groups, scenes, scripts or automations that may still use a previous device or entity. You can also check one device later under **Saved devices**. Check dashboards and templates separately.
+
+To leave Home Assistant’s values in place, expand one device in **Saved devices**, choose **Review changes** and select **Keep current**. [Review example and recovery rules](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/docs/recovery.md)
 
 ## Compatibility and privacy
 
 Matter Keeper supports standalone Matter devices that advertise identifying information during standard Bluetooth setup. Use the official Matter setup for bridges, numeric setup codes, combined labels or custom pairing flows. You can save up to 256 devices. Two labels with the same Matter setup discriminator cannot both be enrolled.
+
+Restoring light entity IDs and checking references require matching Wi-Fi hardware addresses on the previous and current Matter nodes. A Thread-only device can still pair, but these two features are unavailable.
 
 Photos stay in your browser. The encrypted codes and their key live on the same Home Assistant host. Anyone with both files can read the codes. Keep your original labels and protect your backups. [Security and backup guide](https://github.com/dvsklj/home-assistant-matter-keeper/blob/main/SECURITY.md)
 

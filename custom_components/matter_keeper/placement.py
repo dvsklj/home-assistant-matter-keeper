@@ -8,6 +8,7 @@ from homeassistant.helpers import entity_registry as er
 
 from .matching import light
 from .model import Rejected
+from .review import apply, plan
 
 
 def choices(keeper, row):
@@ -56,7 +57,6 @@ async def place(keeper, body):
     if (
         not slots
         or keeper.paused
-        or row.metadata_pending
         or not row.node
         or row.state(nodes, {}, time.time()) != "Online"
         or not (row.uid or row.hardware)
@@ -67,7 +67,7 @@ async def place(keeper, body):
     current = light(registry, device, entry.entry_id) if device else None
     if not current:
         raise Rejected("Waiting for one available Matter light.")
-    identity = (row.id, row.node, current.entity_id)
+    identity = (row.id, row.node, device.id, current.id, current.entity_id)
     if body["action"] == "blink":
         keeper.identifying = None
         await pulse(keeper.hass, current.entity_id)
@@ -93,24 +93,22 @@ async def place(keeper, body):
     ):
         raise Rejected("This room or light ID is unavailable. Check Home Assistant.")
     keeper.identifying = None
-    original = (row.name, row.area)
+    original = (row.name, row.area, row.metadata_pending)
     row.light_id = slot
     row.name, row.area = position["name"], position["area"]
     row.metadata_pending = True
     row.unplaced = False
-    # Reserve durably first. The regular tick resumes a pending move after a restart.
+    # Bind this explicit assignment to the light identified before saving.
     try:
+        proposal = plan(keeper, row, entry, client, nodes)
         await keeper.save()
     except Rejected:
-        row.name, row.area = original
+        row.name, row.area, row.metadata_pending = original
         row.light_id = ""
-        row.metadata_pending = False
         row.unplaced = True
         raise
     try:
-        await keeper.apply_metadata(row, entry, client, nodes)
+        await apply(keeper, row, proposal)
     except Exception:
         raise Rejected("Position saved. Check the pending assignment in Saved devices.") from None
-    if row.metadata_pending:
-        raise Rejected("Position saved. Check the pending light ID in Saved devices.")
     return {"saved": True}

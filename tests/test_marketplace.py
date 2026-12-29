@@ -5,6 +5,7 @@ import json
 import zipfile
 from pathlib import Path
 
+from homeassistant.components.brands import _read_brand_file
 from homeassistant.components.marketplace.repositories.base import (
     RepositoryArchive,
     RepositoryManifest,
@@ -15,6 +16,8 @@ from homeassistant.components.marketplace.repositories.integration import (
 )
 from homeassistant.components.marketplace.utils.filters import get_first_directory_in_directory
 from PIL import Image
+
+from custom_components.matter_keeper import ICON_URL, PANEL_URL
 
 ROOT = Path(__file__).parents[1]
 
@@ -37,8 +40,13 @@ def test_marketplace_install(tmp_path):
     _check_loadable_manifest(folder, domain)
     manifest = json.loads((folder / "manifest.json").read_text())
     assert manifest["issue_tracker"] == manifest["documentation"] + "/issues"
-    assert f"panel.js?v={manifest['version']}" in (folder / "__init__.py").read_text()
+    assert PANEL_URL == f"/matter_keeper_static/panel.js?v={manifest['version']}"
+    assert ICON_URL == f"/matter_keeper_static/icon.js?v={manifest['version']}"
+    assert f"scanner.js?v={manifest['version']}" in (folder / "panel.js").read_text()
     for name in (
+        "review.py",
+        "references.py",
+        "icon.js",
         "panel.js",
         "scanner.js",
         "qr.js",
@@ -51,6 +59,8 @@ def test_marketplace_install(tmp_path):
         with Image.open(folder / "brand" / filename) as icon:
             assert icon.size == (size, size)
             icon.verify()
+    for name in ("logo.png", "dark_logo.png", "logo@2x.png", "dark_logo@2x.png"):
+        assert _read_brand_file(folder / "brand", name) == (folder / "brand/icon.png").read_bytes()
     assert not (folder / "README.md").exists()
     assert not (folder / "hacs.json").exists()
 
